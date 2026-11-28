@@ -264,6 +264,7 @@ assert_sandbox_entrypoints() {
         done
     '
 
+    flatpak run --user --command=python3 "$APP_ID" -c "from ui.features.integrations.launcher_events import LauncherEvents"
     assert_sandbox_reads_frame_history
 
     flatpak run --user --command=penguin-burner-cli "$APP_ID" --help >/dev/null

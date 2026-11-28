@@ -1,8 +1,4 @@
-"""The selected profile's card, and the Adaptive for games card.
-
-Both are views: the page hands them a frozen state object and listens to
-their signals. Nothing here reads the data source.
-"""
+"""The selected profile detail card."""
 
 from __future__ import annotations
 
@@ -14,7 +10,6 @@ from PySide6 import QtWidgets as W
 
 from ui.components.profile_style import (
     Pill,
-    TierChip,
     divider,
     repolish,
     text_label,
@@ -336,65 +331,3 @@ class ProfileDetailCard(W.QFrame):
 
     def _startup_toggled(self, checked: bool) -> None:
         self.startup_toggled.emit(bool(checked))
-
-
-class AdaptiveCard(W.QFrame):
-    """Which tiers Adaptive can use, and the way into per-game Adaptive."""
-
-    use_adaptive = C.Signal()
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("profilesCard")
-        layout = W.QHBoxLayout(self)
-        layout.setContentsMargins(
-            GAP["lg"] + 4, GAP["md"] + 2, GAP["lg"] + 4, GAP["md"] + 2
-        )
-        layout.setSpacing(GAP["lg"])
-        text = W.QVBoxLayout()
-        text.setSpacing(4)
-        text.addWidget(text_label("Adaptive for games", "profilesTitle"))
-        line = W.QHBoxLayout()
-        line.setSpacing(GAP["lg"])
-        self.caption = text_label("", "profilesCaption")
-        line.addWidget(self.caption)
-        self.chips_box = W.QWidget()
-        self.chips = W.QHBoxLayout(self.chips_box)
-        self.chips.setContentsMargins(0, 0, 0, 0)
-        self.chips.setSpacing(GAP["lg"])
-        line.addWidget(self.chips_box)
-        line.addStretch()
-        text.addLayout(line)
-        layout.addLayout(text, 1)
-        self.button = W.QPushButton("Use Adaptive for a game…")
-        self.button.setToolTip(
-            "Per-game Adaptive targets a frame rate and switches between the "
-            "tiers below. Set it up per game in Game Library."
-        )
-        self.button.clicked.connect(self.use_adaptive)
-        layout.addWidget(self.button, 0, C.Qt.AlignmentFlag.AlignVCenter)
-        self.tiers: list[str] = []
-        self.set_tiers([])
-
-    def set_tiers(self, tiers: list[str], *, target_chosen: bool = True) -> None:
-        if list(tiers) != self.tiers or not self.chips.count():
-            while self.chips.count():
-                item = self.chips.takeAt(0)
-                widget = item.widget() if item is not None else None
-                if widget is not None:
-                    widget.hide()
-                    widget.setParent(None)
-                    widget.deleteLater()
-            for tier in tiers:
-                self.chips.addWidget(TierChip(tier))
-        self.tiers = list(tiers)
-        if tiers:
-            self.caption.setText("Adaptive switches between these verified tiers:")
-        elif not target_chosen:
-            self.caption.setText("Choose a target GPU to see its Adaptive tiers.")
-        else:
-            self.caption.setText(
-                "Verify a profile and assign a tier to enable Adaptive."
-            )
-        self.chips_box.setVisible(bool(tiers))
-        self.button.setEnabled(bool(tiers))

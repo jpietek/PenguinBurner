@@ -277,59 +277,11 @@ def test_a_saved_scan_profile_is_shown_and_reloads_the_library_gate(window, monk
     assert summaries == [None, None]
 
 
-def test_use_adaptive_picks_a_game_then_applies_it_in_the_library(window, monkeypatch):
-    library = window.library_tab.library
-    monkeypatch.setattr(
-        library, "adaptive_picker_state", lambda: ("steam:1", [("steam:1", "Game", 90)])
-    )
-    applied = []
-    monkeypatch.setattr(library, "apply_adaptive", lambda key, fps: applied.append((key, fps)))
-    seen = []
-
-    class Picker:
-        def __init__(self, games, selected, parent):
-            seen.append((games, selected))
-
-        def exec(self):
-            return W.QDialog.DialogCode.Accepted
-
-        def choice(self):
-            return "steam:1", 117
-
-    monkeypatch.setattr(shell, "AdaptiveGamePicker", Picker)
-    window.profiles_tab.page.adaptive_requested.emit()
-    for _ in range(100):  # the picker opens once the launchers are read
-        if seen:
-            break
-        QTest.qWait(20)
-    assert seen == [([shell.AdaptiveGame("steam:1", "Game", 90)], "steam:1")]
-    assert applied == [("steam:1", 117)]
-    assert window.tabs.currentIndex() == shell.LIBRARY_TAB
-
-
 def test_scan_profile_id_matches_the_candidate():
     profiles = [{"profile_id": "a", "candidate_id": "c1"}, {"profile_id": "b"}]
     assert shell.scan_profile_id(profiles, "c1") == "a"
     assert shell.scan_profile_id(profiles, "") == ""
     assert shell.scan_profile_id(profiles, "missing") == ""
-
-
-def test_adaptive_picker_without_eligible_games_cannot_apply(isolated_theme):
-    from ui.dialogs.adaptive_game_picker import (
-        NO_GAMES,
-        AdaptiveGame,
-        AdaptiveGamePicker,
-    )
-
-    empty = AdaptiveGamePicker([], "")
-    assert not empty.apply_button.isEnabled()
-    assert any(label.text() == NO_GAMES for label in empty.findChildren(W.QLabel))
-    picker = AdaptiveGamePicker(
-        [AdaptiveGame("a", "A", 60), AdaptiveGame("b", "B", 144)], "b"
-    )
-    assert picker.apply_button.isEnabled() and picker.choice() == ("b", 144)
-    picker.game_combo.setCurrentIndex(0)
-    assert picker.choice() == ("a", 60)
 
 
 def test_one_import_afterburner_action_lands_on_profiles(window, monkeypatch):

@@ -170,33 +170,6 @@ class Pill(W.QWidget):
         painter.end()
 
 
-class TierChip(W.QWidget):
-    """Tier dot + tier name, in the tier's own colour for the dot."""
-
-    def __init__(self, tier: str, parent=None):
-        super().__init__(parent)
-        self.tier = tier
-        font = caption_font(size=TYPE["body"])
-        width = G.QFontMetrics(font).horizontalAdvance(tier) + 16
-        self.setFixedSize(width, 20)
-        self.setAccessibleName(tier)
-
-    def paintEvent(self, _event):
-        painter = G.QPainter(self)
-        painter.setRenderHint(G.QPainter.RenderHint.Antialiasing)
-        painter.setPen(C.Qt.PenStyle.NoPen)
-        painter.setBrush(qcolor(tier_color(self.tier)))
-        painter.drawEllipse(C.QPointF(4, self.height() / 2), 4, 4)
-        painter.setPen(qcolor("ink"))
-        painter.setFont(caption_font(size=TYPE["body"]))
-        painter.drawText(
-            C.QRectF(14, 0, self.width() - 14, self.height()),
-            int(C.Qt.AlignmentFlag.AlignVCenter),
-            self.tier,
-        )
-        painter.end()
-
-
 def trash_icon(
     color_token: str = "secondary", disabled_token: str = "quiet"
 ) -> G.QIcon:

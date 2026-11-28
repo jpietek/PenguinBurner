@@ -11,7 +11,6 @@ Host wiring (the window, or the preview):
   page.status_changed(dict)        -> window status band
   page.verify_requested(id, label, row, minutes) -> profile verification;
       call page.verification_finished(id, passed) when it ends
-  page.adaptive_requested()        -> open Game Library's Adaptive picker
   page.setup_requested()           -> Auto UV setup (empty state)
   page.import_requested()          -> run_afterburner_import(), or a host's picker
   page.set_busy(bool)              <- scan/verification running elsewhere
@@ -66,7 +65,6 @@ from ui.design.style import GAP
 from ui.dialogs.error_details import process_failure_details, show_error_dialog
 from ui.features.profiles import profile_model as model
 from ui.features.profiles.profile_detail import (
-    AdaptiveCard,
     DetailState,
     Metric,
     ProfileDetailCard,
@@ -307,7 +305,6 @@ class CurveEditors:
 class ProfilesPage(W.QWidget):
     status_changed = C.Signal(dict)
     verify_requested = C.Signal(str, str, dict, int)
-    adaptive_requested = C.Signal()
     setup_requested = C.Signal()
     import_requested = C.Signal()
     adaptive_tiers_changed = C.Signal(list)
@@ -464,10 +461,6 @@ class ProfilesPage(W.QWidget):
         )
         self.detail.set_more_menu(self.more_menu)
         column.addWidget(self.detail)
-
-        self.adaptive = AdaptiveCard()
-        self.adaptive.use_adaptive.connect(self.adaptive_requested)
-        column.addWidget(self.adaptive)
 
         # Empty state: nothing saved yet.
         self.empty_card = W.QFrame()
@@ -642,7 +635,7 @@ class ProfilesPage(W.QWidget):
 
     def _render(self) -> None:
         has_any = bool(self.profiles)
-        for widget in (self.table_card, self.detail, self.adaptive):
+        for widget in (self.table_card, self.detail):
             widget.setVisible(has_any)
         self.empty_card.setVisible(not has_any)
         rows = self.ordered()
@@ -698,7 +691,6 @@ class ProfilesPage(W.QWidget):
         self._sync_main_gpu()
         self.detail.set_state(self.detail_state())
         tiers = self.adaptive_tiers()
-        self.adaptive.set_tiers(tiers, target_chosen=self.target.chosen)
         if tiers != self._tiers:
             self._tiers = tiers
             self.adaptive_tiers_changed.emit(list(tiers))

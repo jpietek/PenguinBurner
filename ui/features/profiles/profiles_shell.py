@@ -6,7 +6,6 @@ Cross-page hooks the window wires (ui/shell_window.py):
   page.verify_requested   -> the Auto UV page runs the verification
   page.set_busy(bool)     <- a scan or verification running there
   page.setup_requested    -> the Auto UV tab
-  page.adaptive_requested -> the Adaptive game picker, then Game Library
   page.adaptive_tiers_changed(list) -> Game Library's Adaptive availability
 """
 

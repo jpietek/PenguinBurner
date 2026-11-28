@@ -322,31 +322,37 @@ def test_external_process_is_not_a_library_session(qapp, tab):
     assert statuses == []
 
 
-def test_apply_adaptive_queues_the_three_panel_writes(qapp, tab):
+def test_game_library_sets_adaptive_and_per_game_target(qapp, tab):
     library = tab.library
-    assert library.apply_adaptive("steam:400", 90)
-    _finish_writes(qapp, library.panel)
-    assert tab.steam.manager.calls == [
+    panel = library.panel
+    library.select_game("steam:400")
+    panel.enable_switch.click()
+    _finish_writes(qapp, panel)
+    panel.mode_combo.setCurrentIndex(panel.mode_combo.findData("adaptive"))
+    _finish_writes(qapp, panel)
+    panel.per_game_target_switch.click()
+    _finish_writes(qapp, panel)
+    panel.target_fps_spin.setValue(90)
+    _finish_writes(qapp, panel)
+    assert tab.steam.manager.calls[:2] == [
         ("set_game_enabled", "400", True),
         ("set_game_mode", "400", "adaptive"),
-        ("set_game_target_fps", "400", 90.0),
     ]
+    assert tab.steam.manager.calls[-1] == ("set_game_target_fps", "400", 90.0)
     assert library.selected_key() == "steam:400"
-    # OpenGL: Adaptive needs Vulkan frame data.
-    assert not library.apply_adaptive("steam:300", 90)
-    selected, games = library.adaptive_picker_state()
-    assert selected == "steam:400"
-    assert "steam:300" not in [key for key, *_ in games]
+    library.select_game("steam:300")
+    assert not panel.mode_combo.model().item(panel.mode_combo.findData("adaptive")).isEnabled()
 
 
-def test_apply_adaptive_needs_a_gpu_on_a_multi_gpu_host(qapp):
+def test_enabling_a_game_needs_a_gpu_on_a_multi_gpu_host(qapp):
     steam, lutris = _sources()
     second = SimpleNamespace(index=1, name="RTX 4070", uuid="GPU-b")
     widget = GameLibraryTab(sources=(steam, lutris), gpu_choices=lambda: (GPU, second))
     widget.show()
     try:
         _scan(qapp, widget.library)
-        assert not widget.library.apply_adaptive("steam:400", 90)
+        widget.library.select_game("steam:400")
+        widget.library.panel.enable_switch.click()
         assert "Choose a Game GPU" in widget.library.panel.status_label.text()
         assert steam.manager.calls == []
     finally:
@@ -474,23 +480,3 @@ def test_refresh_rereads_profiles_and_rescans_quietly(qapp, tab, monkeypatch):
     tab.refresh()
     assert scans == [{"deep": False, "quiet": True}]
     assert tab.library._profile_summaries != [{"profile_id": "old"}]
-
-
-def test_games_are_read_before_the_adaptive_picker_lists_them(qapp, monkeypatch):
-    # Profiles can open the picker before Game Library was ever shown.
-    steam, lutris = _sources()
-    widget = GameLibraryTab(sources=(steam, lutris), gpu_choices=lambda: (GPU,))
-    library = widget.library
-    assert not library.panel._scanned
-    seen = []
-    library.when_games_listed(lambda: seen.append(len(library.panel._games)))
-    deadline = time.time() + 5
-    while not seen and time.time() < deadline:
-        qapp.processEvents()
-        time.sleep(0.02)
-    assert library.panel._scanned and seen and seen[0] > 0
-    # Already read: the callback runs at once.
-    library.when_games_listed(lambda: seen.append("now"))
-    assert seen[-1] == "now"
-    widget.close()
-    widget.deleteLater()

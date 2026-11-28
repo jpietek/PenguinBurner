@@ -1,6 +1,8 @@
 # Profile Management
 
 Use **Profiles** to apply, verify, edit, export, and organize saved curves.
+Assign tiers here, then choose **Adaptive** and its target FPS for each game
+in [Game Library](game-library.md).
 
 ![Stored undervolt profiles](../assets/profiles-management.png)
 

@@ -68,6 +68,21 @@ modules:
       - type: dir
         path: ../../burnerd
       - cargo-sources.json
+  # Game Library subscribes to the daemon with QLocalSocket. The PySide6
+  # QtNetwork wheel links to GSSAPI, which the Freedesktop runtime omits.
+  - name: krb5
+    subdir: src
+    buildsystem: autotools
+    cleanup:
+      - /bin
+      - /sbin
+      - /include
+      - /share/man
+      - /lib/pkgconfig
+    sources:
+      - type: archive
+        url: https://kerberos.org/dist/krb5/1.22/krb5-1.22.3.tar.gz
+        sha256: fe90af8441ad9fa9b064b8e53077cefb782a96f8a68276b031dc54af1789ff0b
   - name: penguin-burner
     buildsystem: simple
     build-options:

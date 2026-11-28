@@ -1,0 +1,3 @@
+- The redesigned PenguinBurner window opens by default with a more compact header, smaller card headings, and a larger initial size on spacious displays.
+- Assign verified tiers in Profiles. Choose Adaptive and set the target FPS for each game in Game Library.
+- Game Library recognizes launcher icons from more desktop and Flatpak installations.

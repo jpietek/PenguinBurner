@@ -260,7 +260,7 @@ def test_tier_label_sits_only_on_the_adaptive_winner(page):
     assert page.table.cell_text(BAL, model.TIER) == ""
     page.assign_tier(LEGACY, "none")
     assert page.table.cell_text(BAL, model.TIER) == "Balanced"
-    assert page.adaptive.tiers == ["Efficiency", "Balanced", "Performance"]
+    assert page.adaptive_tiers() == ["Efficiency", "Balanced", "Performance"]
 
 
 # ---------------------------------------------------------------- action rules

@@ -24,7 +24,6 @@ from ui.constants import APP_DISPLAY_NAME
 from ui.design.style import COL, COPY, GAP, glyph_icon, info_icon, tab_icon
 from ui.design.tokens import AppearanceSettings
 from ui.dialogs import about
-from ui.dialogs.adaptive_game_picker import AdaptiveGame, AdaptiveGamePicker
 from ui.dialogs.appearance import AppearanceDialog
 from ui.features.overlay.overlay_page import OverlayPage
 from ui.features.profiles.profiles_shell import PROFILES_TAB, ProfilesTab
@@ -111,7 +110,8 @@ class ShellWindow(W.QWidget):
         super().__init__()
         self.gpu_index = gpu_index
         self.setWindowTitle(APP_DISPLAY_NAME)
-        self.resize(1230, 810)
+        available = self.screen().availableGeometry()
+        self.resize(min(1360, available.width() - 32), min(900, available.height() - 64))
         page = W.QVBoxLayout(self)
         page.setContentsMargins(0, 0, 0, 0)
         page.setSpacing(0)
@@ -247,7 +247,6 @@ class ShellWindow(W.QWidget):
             profiles.page.adaptive_tiers_changed.connect(
                 lambda _tiers: library.library.set_profile_summaries(None)
             )
-            profiles.page.adaptive_requested.connect(self.pick_adaptive_game)
         scan = getattr(self, "auto_uv_page", None)
         if scan is not None and profiles is not None:
             page = profiles.page
@@ -337,24 +336,6 @@ class ShellWindow(W.QWidget):
         if not started:
             # Another run holds the GPU: nothing ran, the profile is unchanged.
             self.profiles_tab.page.verification_finished(profile_id, False, stopped=True)
-
-    def pick_adaptive_game(self) -> None:
-        """Profiles → Use Adaptive for a game: the game and FPS picker, then
-        Game Library with that game wrapped on Adaptive. The picker lists
-        games once the launchers have been read."""
-        self.library_tab.library.when_games_listed(self.open_adaptive_picker)
-
-    def open_adaptive_picker(self) -> None:
-        library = self.library_tab
-        selected, eligible = library.library.adaptive_picker_state()
-        games = [AdaptiveGame(key, name, int(fps)) for key, name, fps in eligible]
-        picker = AdaptiveGamePicker(games, selected, self)
-        if picker.exec() != W.QDialog.DialogCode.Accepted:
-            return
-        key, fps = picker.choice()
-        self.tabs.setCurrentIndex(LIBRARY_TAB)
-        library.back_to_library()
-        library.library.apply_adaptive(key, fps)
 
     def add_header_action(self, widget: W.QWidget) -> None:
         """A page's header action (Setup, Stop, Import), placed before the

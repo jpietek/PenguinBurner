@@ -486,19 +486,6 @@ class LibraryPanel(GameLibraryPanel):
         )
         self.owner.publish_session_status(self._game_for_key(playing) if playing else None)
 
-    def adaptive_allowed(self, game: LibraryGame) -> bool:
-        """The panel's Adaptive gate for a game: a supported renderer and a
-        verified tier for the game's GPU (``_sync_adaptive_availability``)."""
-        if not game.overlay_supported:
-            return False
-        if not callable(self._adaptive_available):
-            return True
-        single_gpu = len(self._gpu_choices) == 1
-        target = str(getattr(game_setting(game), "gpu_uuid", "") or "")
-        if not target and single_gpu:
-            target = str(getattr(self._gpu_choices[0], "uuid", "") or "")
-        return bool(self._adaptive_available(target, single_gpu))
-
 
 class LibraryPage(W.QWidget):
     """The Game Library page over the real launchers.
@@ -701,66 +688,6 @@ class LibraryPage(W.QWidget):
         self._profile_summaries = list(summaries) if summaries is not None else None
         if not self.panel._pending_field:
             self.panel._sync_selection(self.panel._selected_game())
-
-    def adaptive_eligible(self, game: LibraryGame | None) -> bool:
-        """A game Adaptive can run on: Vulkan frame data, a game its
-        launcher can run, and a verified tier for its GPU."""
-        return bool(game is not None and game.ready and self.panel.adaptive_allowed(game))
-
-    def when_games_listed(self, callback) -> None:
-        """Run ``callback`` once every launcher has been read: now if it has,
-        else after the first read, which starts here (Profiles can ask for
-        the games before this tab was ever shown)."""
-        panel = self.panel
-        panel.ensure_scanned()
-        if not panel._scan_active:
-            callback()
-            return
-        timer = C.QTimer(self)
-        timer.setInterval(100)
-
-        def check() -> None:
-            if not panel._scan_active:
-                timer.stop()
-                timer.deleteLater()
-                callback()
-
-        timer.timeout.connect(check)
-        timer.start()
-
-    def adaptive_picker_state(self) -> tuple[str, list[tuple[str, str, int]]]:
-        """(selected key, [(key, name, effective target FPS)]) for the games
-        Adaptive can run on, for Profiles' Use Adaptive for a game."""
-        games = [
-            (game_key(game), game.name, self.session_target_fps(game))
-            for game in self.panel._games
-            if self.adaptive_eligible(game)
-        ]
-        return self.panel._selected_key, games
-
-    def apply_adaptive(self, key: str, target_fps: float) -> bool:
-        """Wrap a game on Adaptive with its own target: the same three writes
-        as its switch, mode and target controls, queued in order. Refused
-        (False) where the panel would refuse them."""
-        p = self.panel
-        game = p._game_for_key(key)
-        if game is None or not self.adaptive_eligible(game):
-            return False
-        self.select_game(key)
-        if p._selected_key != key or not p._writable:
-            return False
-        if not game.enabled and p._needs_gpu_choice([game]):
-            p._sync_status("Choose a Game GPU before enabling PenguinBurner.")
-            return False
-        writes: list[tuple[str, Any]] = [
-            ("set_game_mode", GAME_MODE_ADAPTIVE),
-            ("set_game_target_fps", float(target_fps)),
-        ]
-        if not game.enabled:
-            writes.insert(0, ("set_game_enabled", True))
-        for method, value in writes:
-            p._write_async(game, method, value)
-        return True
 
     # -- per-game state other pages read -----------------------------------------
 
