@@ -111,7 +111,7 @@ class ShellWindow(W.QWidget):
         self.gpu_index = gpu_index
         self.setWindowTitle(APP_DISPLAY_NAME)
         available = self.screen().availableGeometry()
-        self.resize(min(1360, available.width() - 32), min(900, available.height() - 64))
+        self.resize(min(1280, available.width() - 32), min(840, available.height() - 64))
         page = W.QVBoxLayout(self)
         page.setContentsMargins(0, 0, 0, 0)
         page.setSpacing(0)

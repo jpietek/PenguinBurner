@@ -913,8 +913,6 @@ def shell_stylesheet() -> str:
         QWidget{{font-family:"{t["family"]}";font-size:{t["body"]}px;color:{c["ink"]}}}
         QToolTip{{background:{c["raised"]};color:{c["ink"]};border:1px solid {c["border"]};padding:4px 6px}}
         QLabel#brand{{font-size:{t["brand"]}px;font-weight:{w["bold"]};padding:0 4px 0 0}}
-        QLabel#pageTitle{{font-size:{t["title"]}px;font-weight:{w["bold"]}}}
-        QLabel#pageSubtitle{{font-size:{t["caption"]}px;color:{c["secondary"]}}}
         QLabel#sectionTitle{{font-size:{t["section"]}px;font-weight:{w["semibold"]}}}
         QLabel#caption,QLabel#chartLegendLabel{{font-size:{t["caption"]}px;color:{c["secondary"]}}}
         QWidget#shellHeader,QWidget#statusBand,QFrame#tabStrip{{background:{c["panel"]}}}

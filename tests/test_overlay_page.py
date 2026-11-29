@@ -60,8 +60,8 @@ def test_shell_window_hosts_the_page_on_the_overlay_tab(qtbot, telemetry):
     page = window.pages[shell.OVERLAY_PAGE]
     assert isinstance(page, OverlayPage) and window.overlay_page is page
     assert shell.PAGES[shell.OVERLAY_PAGE][0] == "In-Game Overlay"
-    title = page.panel.widget.findChild(W.QLabel, "overlayPageTitle")
-    assert title.text() == "In-Game Overlay"
+    header = page.panel.widget.findChild(W.QWidget, "pageHeader")
+    assert header.accessibleName() == "In-Game Overlay"
     # Headings sit inside their cards, one style.
     for card in page.panel.widget.findChildren(W.QFrame, "prefGroupCard"):
         heads = card.findChildren(W.QLabel, "overlayGroupTitle")

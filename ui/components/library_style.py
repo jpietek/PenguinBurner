@@ -42,9 +42,6 @@ QLabel, QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox, QPushButton, QToolButton
 /* No colour here: each row's foreground (ink, or secondary when unwrapped)
    comes from the item, as in the real panel. */
 QListWidget#gameList {{ font-family: "{t.family}"; font-size: {t.body}px; }}
-QLabel#overlayPageTitle, QLabel#libraryPageTitle {{
-    font-size: {t.title}px; font-weight: 700; color: {c.ink};
-}}
 /* The selected game is the detail's heading, under the page title. */
 QLabel#gameTitle {{ font-size: {t.section}px; font-weight: 700; color: {c.ink}; }}
 QLabel#libraryPaneTitle, QLabel#prefGroupHeading, QLabel#historyHeading, QLabel#cardHeading {{
@@ -53,7 +50,7 @@ QLabel#libraryPaneTitle, QLabel#prefGroupHeading, QLabel#historyHeading, QLabel#
 QLabel#prefRowTitle {{ font-size: {t.body}px; color: {c.ink}; }}
 QLabel#prefRowTitle:disabled, QLabel#prefRowSubtitle:disabled {{ color: {c.quiet}; }}
 QLabel#prefRowSubtitle, QLabel#gameMetadata, QLabel#overlayMuted, QLabel#overlaySampleValue,
-QLabel#libraryLabel, QLabel#libraryStatus, QLabel#gameTargetFollow, QLabel#overlayMetricCount,
+QLabel#libraryStatus, QLabel#gameTargetFollow, QLabel#overlayMetricCount,
 QLabel#overlayPreviewCaption, QLabel#libraryPlaceholder {{ font-size: {t.caption}px; color: {c.secondary}; }}
 QWidget#overlayConfigPanel, QWidget#overlayPage, QWidget#overlayGrid, QFrame#gameDetailsPane {{ background: {c.window}; }}
 QWidget#cardHead {{ background: transparent; }}

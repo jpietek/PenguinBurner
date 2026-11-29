@@ -157,7 +157,10 @@ class LibraryPanel(GameLibraryPanel):
         )
         # The shared page margins; the list and details scroll in their panes.
         self.widget.layout().setContentsMargins(*PAGE_MARGINS)
-        self._apply_library_heading()
+        self.widget.layout().setSpacing(GAP["md"])
+        self.library_label.setText(
+            launcher_names_text(source.display_name for source in self._sources)
+        )
         self.select_filters()
         self.splitter.setSizes([370, 800])
 
@@ -170,6 +173,7 @@ class LibraryPanel(GameLibraryPanel):
         active ones.
         """
         pane = super()._build_library()
+        pane.layout().setContentsMargins(GAP["lg"], 14, GAP["lg"], GAP["lg"])
         self.game_list.setItemDelegate(GameRowDelegate(self.game_list))
         self.search = W.QLineEdit()
         self.search.setAccessibleName("Search games")
@@ -361,27 +365,6 @@ class LibraryPanel(GameLibraryPanel):
         self._capture_seen = seen
         for key, enabled in changed:
             self.owner.capture_changed.emit(key, enabled)
-
-    # -- heading ---------------------------------------------------------------
-
-    def _apply_library_heading(self):
-        """The page heading: a title, then the launchers the library merged."""
-        self.library_label.setText(
-            launcher_names_text(source.display_name for source in self._sources)
-        )
-        header = find_in_layout(self.widget.layout(), self.library_label)
-        assert header, "the launcher caption sits in the header row"
-        row, index = header
-        row.takeAt(index)
-        heading = W.QVBoxLayout()
-        heading.setSpacing(2)
-        self.page_title = W.QLabel("Game Library")
-        self.page_title.setObjectName("libraryPageTitle")
-        self.page_title.hide()  # the tab names the page
-        heading.addWidget(self.page_title)
-        heading.addWidget(self.library_label)
-        row.insertLayout(index, heading)
-        row.setAlignment(self.rescan_button, C.Qt.AlignmentFlag.AlignVCenter)
 
     def _apply_sources(self, installed) -> None:
         changed = tuple(installed) != self._sources

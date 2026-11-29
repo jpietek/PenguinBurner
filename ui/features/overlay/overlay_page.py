@@ -40,7 +40,6 @@ from ui.components.overlay_preview import (
 from ui.components.page_header import PAGE_MARGINS
 from ui.design.style import COL, GAP, RAD, TYPE, WEIGHT, focus_visible, qcolor
 
-PAGE_TITLE = "In-Game Overlay"
 CAPTION_SAMPLE = "Illustrative preview · sample readings"
 CAPTION_LIVE = "Live readings from a wrapped game"
 # The daemon publishes GPU and host readings with no game running; frame
@@ -173,10 +172,6 @@ class OverlayPanel(OverlayConfigPanel):
     def _restyle(self):
         """One heading style: title-case 17px/600 inside each bordered card."""
         root = self.widget
-        title = root.findChild(W.QLabel, "overlayPageTitle")
-        if title is not None:
-            title.setText(PAGE_TITLE)
-            title.hide()  # the tab names the page
         card = root.findChild(W.QFrame, "overlayPreviewCard")
         heading = next(
             (
@@ -213,7 +208,7 @@ class OverlayPanel(OverlayConfigPanel):
         outer = root.layout()
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        header = outer.takeAt(0).layout()
+        header = outer.takeAt(0).widget()
         outer.removeWidget(self.status_label)
         scroll = self._options_scroll
         grid_page = scroll.takeWidget()
@@ -222,9 +217,8 @@ class OverlayPanel(OverlayConfigPanel):
         column = W.QVBoxLayout(content)
         column.setContentsMargins(*PAGE_MARGINS)
         column.setSpacing(GAP["md"])
-        column.addLayout(header)
+        column.addWidget(header)
         column.addWidget(self.status_label)
-        column.addSpacing(GAP["xs"])
         column.addWidget(grid_page, 1)
         grid_page.setObjectName("overlayGrid")
         self.grid.setContentsMargins(0, 0, 0, 0)

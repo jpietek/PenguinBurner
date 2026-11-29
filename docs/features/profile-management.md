@@ -8,6 +8,8 @@ in [Game Library](game-library.md).
 
 ## The table
 
+The table grows to nine rows. With more profiles, scroll inside the table.
+
 Rows show GPU identity, voltage, target and effective clocks, FPS/W, FPS, power,
 and memory offset. Sort columns to compare results. Verified profiles retain
 the GPU UUID so a changed driver index does not move a curve to another card.

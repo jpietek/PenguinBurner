@@ -377,7 +377,7 @@ class ProfilesPage(W.QWidget):
         card.setContentsMargins(0, 0, 0, 0)
         card.setSpacing(0)
         head = W.QHBoxLayout()
-        head.setContentsMargins(GAP["lg"] + 4, GAP["md"] + 2, GAP["lg"], GAP["md"])
+        head.setContentsMargins(GAP["lg"], GAP["md"] + 2, GAP["lg"], GAP["md"])
         titles = W.QVBoxLayout()
         titles.setSpacing(2)
         titles.addWidget(text_label("Saved profiles", "profilesTitle"))
@@ -402,7 +402,7 @@ class ProfilesPage(W.QWidget):
 
         self.target_bar = W.QWidget()
         bar = W.QHBoxLayout(self.target_bar)
-        bar.setContentsMargins(GAP["lg"] + 4, 0, GAP["lg"], GAP["md"])
+        bar.setContentsMargins(GAP["lg"], 0, GAP["lg"], GAP["md"])
         bar.setSpacing(GAP["sm"])
         target_label = text_label("Target GPU", "profilesRowTitle")
         self.target_combo = W.QComboBox()
@@ -436,11 +436,11 @@ class ProfilesPage(W.QWidget):
         self.empty_row = text_label(
             "No saved profiles for this GPU.", "profilesCaption"
         )
-        self.empty_row.setContentsMargins(GAP["lg"] + 4, GAP["md"], 0, GAP["md"])
+        self.empty_row.setContentsMargins(GAP["lg"], GAP["md"], 0, GAP["md"])
         card.addWidget(self.empty_row)
         card.addWidget(divider())
         hint = text_label(HINT, "profilesHint", wrap=True)
-        hint.setContentsMargins(GAP["lg"] + 4, GAP["sm"] + 2, GAP["lg"], GAP["sm"] + 2)
+        hint.setContentsMargins(GAP["lg"], GAP["sm"] + 2, GAP["lg"], GAP["sm"] + 2)
         card.addWidget(hint)
         column.addWidget(self.table_card)
 
@@ -466,7 +466,7 @@ class ProfilesPage(W.QWidget):
         self.empty_card = W.QFrame()
         self.empty_card.setObjectName("profilesCard")
         empty = W.QVBoxLayout(self.empty_card)
-        empty.setContentsMargins(GAP["lg"] + 4, GAP["lg"], GAP["lg"] + 4, GAP["lg"])
+        empty.setContentsMargins(GAP["lg"], GAP["lg"], GAP["lg"], GAP["lg"])
         empty.setSpacing(GAP["sm"])
         empty.addWidget(text_label("No saved profiles yet", "profilesTitle"))
         empty.addWidget(

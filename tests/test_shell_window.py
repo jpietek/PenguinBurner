@@ -103,6 +103,23 @@ def test_every_tab_has_its_page(window):
             assert isinstance(page, AutoUvPage)
 
 
+def test_page_descriptions_align_with_and_without_actions(window):
+    from PySide6.QtCore import QPoint
+
+    from ui.components.page_header import PageHeader
+
+    window.show()
+    positions = []
+    for tab in (1, shell.LIBRARY_TAB, shell.OVERLAY_PAGE):
+        window.tabs.setCurrentIndex(tab)
+        W.QApplication.processEvents()
+        header = window.stack.currentWidget().findChild(PageHeader)
+        label = header.subtitle
+        assert label.isVisible() and label.font().pixelSize() == 14
+        positions.append(label.mapTo(window, QPoint(0, label.height() // 2)))
+    assert positions[0] == positions[1] == positions[2]
+
+
 def test_status_band_shows_only_what_a_page_reports(window):
     window.show()
     # Profiles always reports what runs now and at startup.

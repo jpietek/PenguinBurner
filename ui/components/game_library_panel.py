@@ -365,12 +365,10 @@ class GameLibraryPanel:
         layout.setContentsMargins(12, 18, 12, 12)
         layout.setSpacing(10)
 
-        header_row = QtWidgets.QHBoxLayout()
-        header_row.setSpacing(8)
-        self.library_label = QtWidgets.QLabel(library_header_text(self._sources))
-        self.library_label.setObjectName("libraryLabel")
-        header_row.addWidget(self.library_label)
-        header_row.addStretch(1)
+        from ui.components.page_header import PageHeader
+
+        header = PageHeader("Game Library", library_header_text(self._sources))
+        self.library_label = header.subtitle
         self.rescan_button = QtWidgets.QPushButton("Rescan")
         self.rescan_button.setToolTip(self._rescan_tooltip())
         self.rescan_button.clicked.connect(lambda _checked=False: self.rescan())
@@ -382,14 +380,14 @@ class GameLibraryPanel:
         self.write_action_button.clicked.connect(
             lambda _checked=False: self._run_write_action()
         )
-        header_row.addWidget(self.write_action_button)
+        header.add_action(self.write_action_button)
         self.rescan_spinner = make_spinner(
             QtCore=QtCore, QtGui=QtGui, QtWidgets=QtWidgets, size=16
         )
         self.rescan_spinner.hide()
-        header_row.addWidget(self.rescan_spinner)
-        header_row.addWidget(self.rescan_button)
-        layout.addLayout(header_row)
+        header.add_action(self.rescan_spinner)
+        header.add_action(self.rescan_button)
+        layout.addWidget(header)
 
         self.splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         self.splitter.setObjectName("librarySplitter")

@@ -105,9 +105,6 @@ QLabel#libraryPaneTitle {{
     font-size: 14px;
     font-weight: 700;
 }}
-QLabel#libraryLabel {{
-    color: {theme.TEXT_MUTED};
-}}
 QLabel#gameTitle {{
     color: {theme.TEXT_PROGRESS};
     font-size: 21px;
@@ -570,7 +567,6 @@ def curve_editor_legend_stylesheet(object_prefix: str) -> str:
 # Overlay settings use the same preference cards as Game Library.
 STYLESHEET += f'''
 QWidget#overlayConfigPanel, QWidget#overlayPage {{ background: {theme.WINDOW_BG}; }}
-QLabel#overlayPageTitle {{ color: {theme.TEXT_STRONG}; font-size: 23px; font-weight: 700; }}
 QLabel#overlayMuted {{ color: {theme.TEXT_MUTED}; font-size: 12px; }}
 QLabel#overlaySampleValue {{ color: {theme.TEXT_MUTED}; font-size: 12px; }}
 QLabel#overlayPreviewCaption {{ color: {theme.TEXT_MUTED}; font-size: 11px; }}
