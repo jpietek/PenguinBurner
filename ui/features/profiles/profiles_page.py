@@ -1068,10 +1068,6 @@ class ProfilesPage(W.QWidget):
         else:
             self.apply_profile(self.lead_id())
 
-    def apply_selected(self) -> None:
-        if len(self.selected) == 1:
-            self.apply_profile(self.selected[0])
-
     def apply_profile(self, profile_id: str) -> None:
         if self.busy():
             return

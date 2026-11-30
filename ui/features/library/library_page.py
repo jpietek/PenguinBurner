@@ -516,9 +516,6 @@ class LibraryPage(W.QWidget):
     def selected_key(self) -> str:
         return self.panel._selected_key
 
-    def selected_game(self) -> LibraryGame | None:
-        return self.panel._selected_game()
-
     def game(self, key: str) -> LibraryGame | None:
         return self.panel._game_for_key(key)
 

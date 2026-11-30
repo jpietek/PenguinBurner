@@ -128,7 +128,7 @@ def running_auto_uv_profile_info() -> dict[str, object]:
 def penguin_burner_runtime_is_active() -> bool:
     if _daemon_runtime_profile_running():
         return True
-    return _systemctl_quiet("is-active")
+    return _systemctl_quiet("is-active", PENGUIN_BURNER_UNIT_NAME)
 
 
 def live_runtime_profile_id(
@@ -189,7 +189,7 @@ def systemd_unit_entry_exists() -> bool:
 
 
 def systemd_service_is_enabled() -> bool:
-    return _systemctl_quiet("is-enabled")
+    return _systemctl_quiet("is-enabled", PENGUIN_BURNER_UNIT_NAME)
 
 
 # ---------------------------------------------------------------------------
@@ -278,33 +278,17 @@ def _legacy_systemd_running_exec_start() -> str:
     return result.stdout.strip()
 
 
-def _systemctl_quiet(action: str) -> bool:
-    unit_name = f"{PENGUIN_BURNER_UNIT_NAME}.service"
-    try:
-        result = subprocess.run(
-            [SYSTEMCTL, str(action), "--quiet", unit_name],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-            timeout=1.5,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return int(result.returncode) == 0
-
-
 def _legacy_systemd_autostart_profile_info() -> dict[str, object]:
-    unit_name = f"{LEGACY_PENGUIN_BURNER_UNIT_NAME}.service"
-    if not _systemctl_quiet_for_unit("is-enabled", unit_name):
+    if not _systemctl_quiet("is-enabled", LEGACY_PENGUIN_BURNER_UNIT_NAME):
         return empty_profile_info()
     command = _legacy_systemd_unit_exec_start()
     return profile_info_from_command_text(command, default_if_present=True)
 
 
-def _systemctl_quiet_for_unit(action: str, unit_name: str) -> bool:
+def _systemctl_quiet(action: str, unit_name: str) -> bool:
     try:
         result = subprocess.run(
-            [SYSTEMCTL, str(action), "--quiet", unit_name],
+            [SYSTEMCTL, action, "--quiet", f"{unit_name}.service"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,

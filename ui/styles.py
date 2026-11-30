@@ -6,16 +6,6 @@ QMainWindow {{
     color: {theme.TEXT};
     font-size: 12px;
 }}
-QLabel#stageLabel {{
-    color: {theme.STAGE};
-    font-size: 22px;
-    font-weight: 700;
-}}
-QLabel#candidateLabel {{
-    color: {theme.CANDIDATE};
-    font-size: 13px;
-    font-weight: 400;
-}}
 QLabel#aboutTitle {{
     color: {theme.TEXT_PROGRESS};
     font-size: 20px;
@@ -30,10 +20,6 @@ QLabel#purposeText {{
     font-size: 12px;
     font-weight: 400;
     line-height: 1.25;
-}}
-QLabel#profilesAdaptiveNote {{
-    color: {theme.TEXT_MUTED};
-    font-size: 12px;
 }}
 QLabel#aboutSavings {{
     color: {theme.GOOD};
@@ -275,66 +261,6 @@ QFrame#autoUvTierProgress {{
     background: transparent;
     border: 0;
 }}
-QLabel#autoUvTierProgressTitle {{
-    color: {theme.TEXT_MUTED};
-    font-size: 11px;
-    font-weight: 700;
-    padding: 0 4px;
-}}
-QLabel#autoUvTierProgressStep {{
-    background: {theme.CONTROL_BG};
-    border: 1px solid {theme.BORDER_STRONG};
-    border-radius: 5px;
-    color: {theme.TEXT_MUTED};
-    font-size: 11px;
-    font-weight: 600;
-    padding: 5px 8px;
-    qproperty-alignment: AlignCenter;
-}}
-QLabel#autoUvTierProgressStep[profileTier="efficiency"] {{
-    border-color: {theme.TIER_CURVE_EFFICIENCY};
-}}
-QLabel#autoUvTierProgressStep[profileTier="balanced"] {{
-    border-color: {theme.TIER_CURVE_BALANCED};
-}}
-QLabel#autoUvTierProgressStep[profileTier="performance"] {{
-    border-color: {theme.TIER_CURVE_PERFORMANCE};
-}}
-QLabel#autoUvTierProgressStep[profileTier="efficiency"][progressState="active"] {{
-    background: {theme.TIER_CURVE_EFFICIENCY};
-    color: {theme.TEXT_ON_LIGHT};
-    border-width: 2px;
-}}
-QLabel#autoUvTierProgressStep[profileTier="balanced"][progressState="active"] {{
-    background: {theme.TIER_CURVE_BALANCED};
-    color: {theme.TEXT_ON_LIGHT};
-    border-width: 2px;
-}}
-QLabel#autoUvTierProgressStep[profileTier="performance"][progressState="active"] {{
-    background: {theme.TIER_CURVE_PERFORMANCE};
-    color: {theme.TEXT_ON_ERROR};
-    border-width: 2px;
-}}
-QLabel#autoUvTierProgressStep[profileTier="efficiency"][progressState="complete"] {{
-    background: {theme.ROW_GOOD_BG};
-    color: {theme.TIER_CURVE_EFFICIENCY};
-}}
-QLabel#autoUvTierProgressStep[profileTier="balanced"][progressState="complete"] {{
-    background: {theme.ROW_RUNNING_BG};
-    color: {theme.TIER_CURVE_BALANCED};
-}}
-QLabel#autoUvTierProgressStep[profileTier="performance"][progressState="complete"] {{
-    background: {theme.ROW_ERROR_BG};
-    color: {theme.ERROR_TEXT};
-}}
-QLabel#autoUvTierProgressStep[progressState="skipped"],
-QLabel#autoUvTierProgressStep[progressState="stopped"],
-QLabel#autoUvTierProgressStep[progressState="failed"],
-QLabel#autoUvTierProgressStep[progressState="not-run"] {{
-    background: {theme.SURFACE_BG};
-    color: {theme.TEXT_DISABLED};
-    border-color: {theme.BORDER};
-}}
 QGroupBox#advancedTuningGroup {{
     margin-top: 12px;
 }}
@@ -411,81 +337,6 @@ QPushButton#autoUvPresetButton[presetId="performance"][scanIncluded="true"] {{
 }}
 QPushButton#autoUvPresetButton[presetId="performance"][scanIncluded="true"]:hover {{
     border-color: #fff0f0;
-}}
-QPushButton#startAutoUvButton {{
-    background: {theme.AUTO_UV_BUTTON_BG};
-    border-color: {theme.AUTO_UV_BUTTON_BORDER};
-    color: {theme.AUTO_UV_BUTTON_TEXT};
-}}
-QPushButton#startAutoUvButton:hover {{
-    border-color: {theme.AUTO_UV_BUTTON_HOVER_BORDER};
-}}
-QPushButton#startAutoUvButton:pressed {{
-    background: {theme.AUTO_UV_BUTTON_PRESSED_BG};
-    border-color: {theme.AUTO_UV_BUTTON_PRESSED_BORDER};
-}}
-QPushButton#startAutoUvButton:disabled {{
-    background: {theme.CONTROL_BG};
-    border-color: {theme.BORDER_STRONG};
-    color: {theme.TEXT_DISABLED};
-}}
-QPushButton#stopButton {{
-    background: {theme.DANGER_BUTTON_BG};
-    border-color: {theme.DANGER_BUTTON_BORDER};
-    color: {theme.DANGER_BUTTON_TEXT};
-}}
-QPushButton#stopButton:hover {{
-    border-color: {theme.DANGER_BUTTON_HOVER_BORDER};
-}}
-QPushButton#stopButton:pressed {{
-    background: {theme.DANGER_BUTTON_PRESSED_BG};
-    border-color: {theme.DANGER_BUTTON_PRESSED_BORDER};
-}}
-/* A minor utility, not a primary action: muted like About, not the green
-   Setup-Auto-Undervolt call to action. */
-QPushButton#importAfterburnerButton {{
-    background: {theme.ABOUT_BUTTON_BG};
-    border-color: {theme.ABOUT_BUTTON_BORDER};
-    color: {theme.TEXT_MUTED};
-}}
-QPushButton#importAfterburnerButton:hover {{
-    border-color: #7f93ad;
-}}
-QPushButton#importAfterburnerButton:pressed {{
-    background: {theme.ABOUT_BUTTON_PRESSED_BG};
-    border-color: #9fb1c7;
-}}
-QPushButton#aboutButton {{
-    background: {theme.ABOUT_BUTTON_BG};
-    border-color: {theme.ABOUT_BUTTON_BORDER};
-    color: {theme.TEXT_PROGRESS};
-}}
-QPushButton#aboutButton:hover {{
-    border-color: #7f93ad;
-}}
-QPushButton#aboutButton:pressed {{
-    background: {theme.ABOUT_BUTTON_PRESSED_BG};
-    border-color: #9fb1c7;
-}}
-QPushButton#startAutoUvButton:disabled,
-QPushButton#stopButton:disabled,
-QPushButton#importAfterburnerButton:disabled {{
-    background: {theme.CONTROL_BG};
-    border-color: {theme.BORDER_STRONG};
-    color: {theme.TEXT_DISABLED};
-}}
-QToolButton#deleteProfilesButton {{
-    background: {theme.DANGER_BUTTON_PRESSED_BG};
-    border-color: {theme.DANGER_BUTTON_BORDER};
-    color: {theme.DANGER_BUTTON_TEXT};
-}}
-QToolButton#deleteProfilesButton:hover {{
-    background: #963030;
-    border-color: {theme.DANGER_BUTTON_HOVER_BORDER};
-}}
-QToolButton#deleteProfilesButton:pressed {{
-    background: #631b1b;
-    border-color: {theme.DANGER_BUTTON_PRESSED_BORDER};
 }}
 QToolButton#infoButton {{
     background: #252a31;

@@ -445,6 +445,8 @@ def test_shell_hosts_the_page_with_its_header_actions_and_status(
     assert actions.index(page.setup_button) < actions.index(page.import_button)
     assert actions.index(page.import_button) < actions.index(window.header_divider)
     window.show()
+    assert page.setup_button.palette().button().color().name() == design.COL["primary"].lower()
+    assert page.import_button.palette().button().color().name() == design.COL["control"].lower()
     assert not page.stop_button.isVisible(), "Stop only while there is something to stop"
 
     monkeypatch.setattr(page.engine.scan_controller, "is_running", lambda: True)

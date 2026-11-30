@@ -153,19 +153,3 @@ class ScanPlot(CurvePlot):
             xs, ys, pen=self.pg.mkPen(COL["plotSurface"], width=8), symbol=None
         )
         self._selection_halo.setZValue(7)
-
-    def fit_to(self, curves):
-        """Data x range; y padded 6% and rounded out to 100 MHz."""
-        xs = [v for points in curves for v, _ in points]
-        ys = [m for points in curves for _, m in points]
-        if not xs or not ys:
-            return
-        pad = (max(ys) - min(ys)) * 0.06
-        self.plot.setRange(
-            xRange=(min(xs), max(xs)),
-            yRange=(
-                math.floor((min(ys) - pad) / 100) * 100,
-                math.ceil((max(ys) + pad) / 100) * 100,
-            ),
-            padding=0,
-        )

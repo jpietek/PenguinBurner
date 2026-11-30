@@ -193,6 +193,8 @@ def test_status_band_shows_only_what_a_page_reports(window):
     W.QApplication.processEvents()
     assert window.status_running.full_text() == "Running Balanced"
     assert window.status_detail.isVisible()
+    assert window.status_detail.font().pixelSize() < window.status_running.font().pixelSize()
+    assert window.status_detail.font().weight() < window.status_running.font().weight()
     assert window.status_band.height() > single_line_height
     window.set_global_status({"detail": "GPU 0"}, "profiles")
     assert not window.status_running.isVisible()

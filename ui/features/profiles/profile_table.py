@@ -391,14 +391,6 @@ class ProfileTable(W.QTableWidget):
             (i for i, row in enumerate(self._rows) if row.profile_id == profile_id), -1
         )
 
-    def cell_text(self, profile_id: str, column: int) -> str:
-        item = self.item(self.row_of(profile_id), column)
-        return "" if item is None else item.text()
-
-    def cell_tooltip(self, profile_id: str, column: int) -> str:
-        item = self.item(self.row_of(profile_id), column)
-        return "" if item is None else item.toolTip()
-
     def pills(self, profile_id: str) -> list[str]:
         row = self.row_of(profile_id)
         return [label for label, _tone in self._rows[row].pills] if row >= 0 else []

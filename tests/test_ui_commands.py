@@ -582,20 +582,6 @@ def test_final_choice_table_uses_profile_delta_rendering_for_fps_columns() -> No
     assert regressed_power.foreground().color().name() == "#ff6b6b"
 
 
-def test_start_auto_uv_button_uses_orange_without_changing_primary_green() -> None:
-    assert "QPushButton#startAutoUvButton" in STYLESHEET
-    assert "background: #c4772a" in STYLESHEET
-    assert "border-color: #e1a45d" in STYLESHEET
-    assert "border-color: #ffc57a" in STYLESHEET
-    assert "QPushButton#importAfterburnerButton" in STYLESHEET
-    assert "background: #2f6f55" in STYLESHEET
-    assert "QProgressBar#dependencyProgress::chunk" in STYLESHEET
-    assert "background: #3d8d6d" in STYLESHEET
-    assert "QToolButton#deleteProfilesButton" in STYLESHEET
-    assert "background: #7f2525" in STYLESHEET
-    assert "border-color: #d45d5d" in STYLESHEET
-
-
 def test_single_gpu_profile_target_uses_disabled_colors() -> None:
     label_style = STYLESHEET.split(
         "QLabel#profileTargetGpuLabel:disabled {", 1
@@ -818,17 +804,6 @@ def test_gpu_undervolting_purpose_text_is_user_facing() -> None:
     assert "lower electricity bills" in GPU_UNDERVOLTING_PURPOSE_TEXT
     assert "Nvidia GPU" in GPU_UNDERVOLTING_PURPOSE_TEXT
     assert "trial and error" in GPU_UNDERVOLTING_PURPOSE_TEXT
-
-
-def test_candidate_header_detail_is_smaller_and_not_bold() -> None:
-    assert "QLabel#candidateLabel" in STYLESHEET
-    candidate_style = STYLESHEET.split("QLabel#candidateLabel {", 1)[1].split(
-        "}",
-        1,
-    )[0]
-
-    assert "font-size: 13px;" in candidate_style
-    assert "font-weight: 400;" in candidate_style
 
 
 def test_auto_uv_preset_control_has_breathing_room_and_autofill_note() -> None:

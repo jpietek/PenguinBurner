@@ -346,10 +346,6 @@ class ChartLegend(W.QWidget):
     def labels(self) -> list[str]:
         return [label for label, *_ in self.items]
 
-    def add_widget(self, widget: W.QWidget) -> None:
-        """A control at the right end of the legend row (e.g. Keys)."""
-        self._layout.addWidget(widget)
-
 
 class _Swatch(W.QWidget):
     def __init__(self, color: str, style):
@@ -859,7 +855,7 @@ def shell_stylesheet() -> str:
         /* ui.theme uses one near-white (#f2f5f2) for both text on a filled
            button and strong text on a surface; the substitution maps it to
            onPrimary, so the surface uses are put back on ink here. */
-        QLabel#aboutTitle,QPushButton#aboutButton,QProgressBar#dependencyProgress,QWidget#overlayConfigPanel QPushButton#overlayEditMetrics:hover{{color:{c["ink"]}}}
+        QLabel#aboutTitle,QProgressBar#dependencyProgress,QWidget#overlayConfigPanel QPushButton#overlayEditMetrics:hover{{color:{c["ink"]}}}
         QLabel#appearancePreviewTitle{{font-size:{t["body"]}px;font-weight:{w["semibold"]}}}
         QPushButton[segment="true"]{{padding:6px 14px;min-width:56px}}
         QPushButton[segment="true"]:checked{{background:{c["selection"]};color:{c["ink"]};border-color:{c["accent"]};font-weight:{w["semibold"]}}}

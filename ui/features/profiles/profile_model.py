@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from profiles.gpu_identity import profile_gpu_label, profile_gpu_uuid
@@ -599,14 +599,3 @@ def boot_label(profiles: list[dict], boot: BootEntry | None) -> str:
 
 def profile_by_id(profiles: list[dict], profile_id: str) -> dict | None:
     return profile_for_selector(profiles, profile_id) if profile_id else None
-
-
-@dataclass
-class Selection:
-    """Selected profile ids in table order; the last one leads."""
-
-    ids: list[str] = field(default_factory=list)
-
-    @property
-    def lead(self) -> str:
-        return self.ids[-1] if self.ids else ""

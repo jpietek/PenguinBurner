@@ -18,16 +18,6 @@ from pathlib import Path
 SPEC = json.loads(Path(__file__).with_name("pburn-design.json").read_text())
 THEMES = ("auto", "dark", "light")
 FONT_MODES = ("custom", "system")
-ACCENT_ROLES = (
-    "primary",
-    "primaryHover",
-    "primaryPressed",
-    "primaryBorder",
-    "onPrimary",
-    "selection",
-    "accent",
-    "focus",
-)
 _HEX = re.compile(r"#[0-9A-Fa-f]{6}")
 
 
