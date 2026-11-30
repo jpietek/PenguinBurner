@@ -3,7 +3,7 @@ from collections.abc import Callable
 
 import pytest
 
-from auto_uv.amd_region_scan import run_reference_scan
+from auto_uv.amd_region_scan import run_reference_clock_scan, run_reference_scan
 
 ORIGINAL = (3000, 3400, 3800, 4200, 4800)
 STOCK = (0,) * 5
@@ -43,7 +43,7 @@ class Scan:
                 "reference_mv": ref / 4,
                 "sample_count": 5 if i < 2 else 0,
                 "avg_clock_mhz": 2300 if i < 2 else None,
-                "avg_voltage_mv": ref / 4 if i < 2 else None,
+                "avg_voltage_mv": ref / 4 - 8 * self.steps[i] if i < 2 else None,
                 "avg_power_w": watts if i < 2 else None,
             }
             for i, ref in enumerate(ORIGINAL)
@@ -85,6 +85,7 @@ def test_combination_measured_in_full_and_unvisited_points_remain_at_stock(tmp_p
     assert efficiency["references_mv"] == [743.75, 843.75, 950, 1050, 1200]
     assert efficiency["fps_per_w"] == 109 / 78
     assert efficiency["voltage_regions"][0]["power_change_w"] == -22
+    assert efficiency["voltage_regions"][0]["voltage_change_mv"] == -8
     assert efficiency["voltage_regions"][2]["clock_change_mhz"] is None
     assert not efficiency["stock_fallback"]
     # A combination nominated for efficiency also competes on its measured FPS.
@@ -301,3 +302,233 @@ def test_restore_failure_prevents_completion_and_preserves_pending_vector(tmp_pa
     resumed = Scan(tmp_path)
     resumed.run()
     assert all(v[0] == 0 for v in resumed.applied)
+
+
+@pytest.mark.parametrize(
+    ("drop_mv", "clock_mhz", "reason"),
+    [
+        (-3, 2300, "needs a 6 mV decrease"),
+        (0, 2300, "needs a 6 mV decrease"),
+        (5.99, 2300, "needs a 6 mV decrease"),
+        (10, 2276, "clocks differ by over 1%"),
+        (10, 2324, "clocks differ by over 1%"),
+    ],
+)
+def test_efficiency_requires_lower_measured_voltage_at_comparable_clocks_in_each_changed_region(
+    tmp_path, drop_mv, clock_mhz, reason
+):
+    scan = Scan(tmp_path)
+
+    def adjust(steps, seconds, row):
+        if steps in (AB, B):
+            row["regions"][1].update(
+                avg_voltage_mv=850 - drop_mv, avg_clock_mhz=clock_mhz
+            )
+        return row
+
+    scan.adjust = adjust
+    profiles = scan.run()["measured_profiles"]
+    assert profiles["efficiency"]["steps_down"] == A
+    assert profiles["performance"]["steps_down"] == B
+    assert any(reason in message for message in scan.log)
+
+
+def test_efficiency_voltage_proof_rechecks_closing_stock_and_accepts_resolution_floor(
+    tmp_path,
+):
+    scan = Scan(tmp_path)
+
+    def adjust(steps, seconds, row):
+        if steps == STOCK and scan.measured.count((STOCK, 10)) == 3:
+            row["regions"][0]["avg_voltage_mv"] -= (
+                3  # Eight mV in the probe, only five now.
+            )
+            row["regions"][1]["avg_voltage_mv"] -= 2  # Exactly six still qualifies.
+        return row
+
+    scan.adjust = adjust
+    profiles = scan.run()["measured_profiles"]
+    assert profiles["efficiency"]["steps_down"] == B
+    assert any(
+        "Final stock comparison rejects" in line and "needs a 6 mV decrease" in line
+        for line in scan.log
+    )
+
+
+class ClockScan:
+    def __init__(self, path):
+        self.scan = Scan(path)
+        self.path = path / "board-clock.json"
+        self.efficiency = self.scan.run()["measured_profiles"]["efficiency"]
+        self.pair = (STOCK, 2500)
+        self.writes = []
+        self.log = []
+        self.fps = {2500: 100.0, 2525: 103.0, 2550: 101.0, 2560: 99.0}
+
+    def write(self, steps, clock):
+        if steps != STOCK or clock != 2500:
+            assert self.pair == (STOCK, 2500)
+        self.pair = (steps, clock)
+        self.scan.steps = steps
+        self.writes.append(self.pair)
+
+    def measure(self, seconds):
+        row = self.scan.measure(seconds)
+        return {**row, "avg_fps": self.fps[self.pair[1]]}
+
+    def run(self):
+        return run_reference_clock_scan(
+            ORIGINAL,
+            self.efficiency,
+            start_core_mhz=2500,
+            target_core_mhz=2560,
+            set_pair=self.write,
+            measure=self.measure,
+            log=self.log.append,
+            journal_path=self.path,
+            final_seconds=10,
+        )
+
+
+def test_fixed_efficiency_curve_core_ladder_confirms_fps_and_restores_every_pair(
+    tmp_path,
+):
+    scan = ClockScan(tmp_path)
+    result = scan.run()
+    assert result["steps_down"] == AB
+    assert result["sclk_max_mhz"] == 2525
+    assert result["initial_sclk_max_mhz"] == 2500
+    assert result["curve_control_fps"] == 100
+    assert result["avg_fps"] == 103
+    assert result["fps_per_w"] == 103 / 78
+    assert not result["clock_fallback"]
+    assert [r["sclk_max_mhz"] for r in result["clock_trials"]] == [
+        2500,
+        2525,
+        2550,
+        2560,
+        2500,
+    ]
+    assert all(r["opencl_passed"] and r["q2rtx_passed"] for r in result["clock_trials"])
+    assert scan.writes[1::2] == [(STOCK, 2500)] * 5
+    assert all(steps == AB for steps, _ in scan.writes[::2])
+    assert "below 1%" in result["clock_trials"][3]["performance_rejection"]
+
+
+def test_fixed_curve_slower_and_noise_rungs_keep_the_verified_control(tmp_path):
+    scan = ClockScan(tmp_path)
+    scan.fps.update({2525: 100.9, 2550: 99, 2560: 97})
+    result = scan.run()
+    assert result["clock_fallback"] and result["sclk_max_mhz"] == 2500
+    assert result["avg_fps"] == 100
+    assert not result[
+        "stock_fallback"
+    ]  # Efficiency curve remains part of the verified setting.
+    assert scan.pair == (STOCK, 2500)
+
+
+@pytest.mark.parametrize(
+    "failure", ["q2rtx failure", "cancel", "partial write", "missing telemetry"]
+)
+def test_failed_or_interrupted_curve_clock_pair_blocks_its_higher_rungs_only(
+    tmp_path, failure
+):
+    scan = ClockScan(tmp_path)
+    measure, write = scan.measure, scan.write
+
+    def fail_measure(seconds):
+        row = measure(seconds)
+        if scan.pair[1] == 2550:
+            if failure == "q2rtx failure":
+                return {**row, "q2rtx_passed": False}
+            if failure == "cancel":
+                raise KeyboardInterrupt
+            row["avg_power_w"] = 0
+        return row
+
+    def fail_write(steps, clock):
+        write(steps, clock)
+        if clock == 2550 and failure == "partial write":
+            raise RuntimeError("readback failed")
+
+    scan.measure, scan.write = fail_measure, fail_write
+    if failure == "q2rtx failure":
+        assert scan.run()["sclk_max_mhz"] == 2525
+    else:
+        with pytest.raises(KeyboardInterrupt if failure == "cancel" else RuntimeError):
+            scan.run()
+    assert scan.pair == (STOCK, 2500)
+    assert (AB, 2560) not in scan.writes
+    resumed = ClockScan(tmp_path)
+    assert resumed.run()["sclk_max_mhz"] == 2525
+    assert (AB, 2550) not in resumed.writes and (AB, 2560) not in resumed.writes
+    # A different measured reference vector owns an independent clock limit.
+    resumed.scan.adjust = lambda steps, seconds, row: (
+        {**row, "q2rtx_passed": False} if steps == AB else row
+    )
+    resumed.efficiency = resumed.scan.run()["measured_profiles"]["efficiency"]
+    assert resumed.efficiency["steps_down"] == A
+    assert resumed.run()["sclk_max_mhz"] == 2525
+    assert (A, 2550) in resumed.writes
+
+
+def test_unverified_curve_or_failed_fixed_clock_controls_do_not_yield_profile(tmp_path):
+    scan = ClockScan(tmp_path)
+    scan.efficiency["q2rtx_passed"] = False
+    with pytest.raises(ValueError, match="verified"):
+        scan.run()
+    assert not scan.writes
+    scan.efficiency["q2rtx_passed"] = True
+    scan.measure = lambda seconds: {"opencl_passed": False}
+    with pytest.raises(RuntimeError, match="starting clock"):
+        scan.run()
+    assert scan.pair == (STOCK, 2500)
+
+
+def test_clock_closing_control_revokes_apparent_gain(tmp_path):
+    scan = ClockScan(tmp_path)
+    measure = scan.measure
+
+    def replay(seconds):
+        row = measure(seconds)
+        if scan.pair == (AB, 2500) and scan.writes.count(scan.pair) == 2:
+            row["avg_fps"] = 102.5
+        return row
+
+    scan.measure = replay
+    report = scan.run()
+    assert report["clock_fallback"]
+    assert any(
+        "Closing fixed-curve clock control" in line and "below 1%" in line
+        for line in scan.log
+    )
+
+
+def test_two_probe_dose_response_keeps_input_and_observed_rail_changes_separate(
+    tmp_path,
+):
+    scan = Scan(tmp_path)
+
+    def change(steps, seconds, row):
+        if steps[0]:
+            # A larger model-input edit can have a smaller effect on the rail.
+            row["regions"][0]["avg_voltage_mv"] = 750 - (6 if steps[0] == 1 else 2)
+        if steps == (0, 2, 0, 0, 0):
+            row["regions"][1]["avg_clock_mhz"] = 2350
+        return row
+
+    scan.adjust = change
+    result = scan.run()
+    assert result["measured_profiles"]["efficiency"]["steps_down"] == AB
+    first, second, uncovered, *_ = result["reference_dose_response"]
+    assert first["original_reference_input_mv"] == 750
+    assert first["status"] == "both depths measured at matched clocks"
+    assert [r["reference_input_change_mv"] for r in first["probes"]] == [-6.25, -12.5]
+    assert [r["matched_vddgfx_change_mv"] for r in first["probes"]] == [-6, -2]
+    assert first["second_step_vddgfx_change_mv"] == 4
+    assert second["status"] == "insufficient matched coverage"
+    assert [r["matched_vddgfx_change_mv"] for r in second["probes"]] == [-8, None]
+    assert second["second_step_vddgfx_change_mv"] is None
+    assert uncovered["stock_sample_count"] == 0
+    assert all(r["matched_vddgfx_change_mv"] is None for r in uncovered["probes"])
+    assert all(max(steps) <= 2 for steps in scan.applied)

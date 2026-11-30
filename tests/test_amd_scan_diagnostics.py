@@ -177,14 +177,17 @@ def region_device(tmp_path, monkeypatch):
 REGION_REFS = (750.0, 850.0, 950.0, 1050.0, 1200.0)
 
 
+@pytest.mark.parametrize("references", [REGION_REFS, None], ids=["five-references", "six-boundaries"])
 def test_region_meter_pairs_exact_board_samples_only_within_render(
-    region_device, monkeypatch
+    region_device, monkeypatch, references
 ):
     device, sensors = region_device
     now = [0.0]
+    (sensors / "power1_cap").write_text("120000000")
+    (sensors / "fan1_input").write_text("1530")
     monkeypatch.setattr(diagnostics, "monotonic", lambda: now[0])
     logs = Queue()
-    with diagnostics.radeon_region_meter(PCI, REGION_REFS, log=logs.put) as meter:
+    with diagnostics.radeon_region_meter(PCI, references, log=logs.put) as meter:
         meter.progress({"benchmark_phase": "warmup"})
         moved = device.with_name("detached")
         device.rename(moved)
@@ -205,12 +208,25 @@ def test_region_meter_pairs_exact_board_samples_only_within_render(
                 PCI in message
                 and f"render_s={i:.3f}" in message
                 and "load_pct=97" in message
+                and "power_cap_w=120" in message
+                and "fan_rpm=1530" in message
+                and f"power_source={'power1_input' if i < 3 else 'power1_average'}" in message
             )
             assert f"paired={i != 7}" in message
         meter.progress({"benchmark_phase": "done"})
     result = meter.result(64.25, 10.0)
     assert result["avg_fps"] == 64.25 and result["sample_count"] == 8
     assert result["avg_power_w"] == 112.5 and result["temperature_c"] == 58
+    with pytest.raises(RuntimeError, match="8 of 60"):
+        meter.result(64.25, 60)
+    with pytest.raises(RuntimeError, match="positive measured FPS"):
+        meter.result(float("nan"), 10)
+    if references is None:
+        assert result["avg_voltage_mv"] == 873.75 and result["avg_clock_mhz"] == 2268.75
+        assert result["power_cap_w"] == 120 and result["cap_residency_fraction"] == 5 / 8
+        assert result["clock_residency_100mhz_bins_s"] == {2200: 7, 2400: 1}
+        assert "regions" not in result
+        return
     assert [r["sample_count"] for r in result["regions"]] == [3, 0, 5, 0, 0]
     first, empty, third = result["regions"][:3]
     assert (first["avg_voltage_mv"], first["avg_clock_mhz"], first["avg_power_w"]) == (
@@ -224,10 +240,17 @@ def test_region_meter_pairs_exact_board_samples_only_within_render(
         2280,
         120,
     )
-    with pytest.raises(RuntimeError, match="8 of 60"):
-        meter.result(64.25, 60)
-    with pytest.raises(RuntimeError, match="positive measured FPS"):
-        meter.result(float("nan"), 10)
+
+
+@pytest.mark.parametrize("changed_cap", [121.0, None])
+def test_boundary_summary_withholds_residency_for_changing_or_missing_cap(changed_cap):
+    meter = diagnostics.RadeonRegionMeter(None, lambda _line: None)
+    meter._samples = [
+        (float(i), diagnostics._RegionSample(950, 2200, 120, 63, 120.0 if i < 4 else changed_cap))
+        for i in range(5)
+    ]
+    report = meter.result(60, 5)
+    assert "power_cap_w" not in report and "cap_residency_fraction" not in report
 
 
 def test_region_meter_stalled_read_never_holds_render_loop_or_teardown(

@@ -9,6 +9,7 @@ include overlay/native/nvapi_shim/nvapi64.def
 include overlay/native/nvapi_shim/build.sh
 recursive-include docs *.md *.png *.svg
 recursive-include packaging/icons *.png *.svg
+recursive-include packaging/kernel *.md *.patch
 recursive-include ui/assets *.png
 include ui/design/pburn-design.json
 recursive-include ui/design/fonts *.ttf OFL.txt

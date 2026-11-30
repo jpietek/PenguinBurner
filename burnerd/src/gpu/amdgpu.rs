@@ -23,6 +23,8 @@ pub struct Overdrive {
     pub sclk_min_mhz: Option<i32>,
     pub sclk_max_mhz: Option<i32>,
     pub sclk_limit_max_mhz: Option<i32>,
+    #[serde(skip)]
+    absolute_sclk_range: Option<(i32, i32)>,
     pub mclk_max_mhz: Option<i32>,
     pub mclk_limit_max_mhz: Option<i32>,
 }
@@ -130,6 +132,15 @@ impl Overdrive {
                 }
             }
         }
+        if absolute_section && offset_sections == 0 && offset_ranges.is_empty() {
+            if let (Some((lo, hi)), Some(min), Some(max)) =
+                (clock_range, result.sclk_min_mhz, result.sclk_max_mhz)
+            {
+                if lo <= min && min <= max && max <= hi {
+                    result.absolute_sclk_range = Some((lo, hi));
+                }
+            }
+        }
         // Navi 23's sienna_cichlid driver prints only clock bounds in OD_RANGE,
         // even when its signed global voltage-offset setter is implemented.
         // This is our deliberately narrow test envelope, not a firmware bound.
@@ -212,6 +223,9 @@ fn read_trimmed(path: &Path) -> io::Result<String> {
         .to_owned())
 }
 
+#[path = "amdgpu_boundaries.rs"]
+pub mod boundaries;
+
 #[path = "amdgpu_references.rs"]
 pub mod references;
 
@@ -232,8 +246,11 @@ pub struct Card {
     pub od: Overdrive,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calibration_references_mv: Option<[f32; 5]>,
+    #[serde(flatten)]
+    pub boundaries: boundaries::Status,
     pub can_set_offset: bool,
     pub can_test_references: bool,
+    pub can_test_reference_clocks: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference_reason: Option<String>,
     pub reason: Option<&'static str>,
@@ -282,13 +299,17 @@ pub fn cards(driver: &Path, lact: bool) -> io::Result<Vec<Card>> {
             .filter(|s| !s.is_empty())
             .or_else(|| model.map(str::to_owned))
             .unwrap_or_else(|| format!("AMD Radeon {device_id}"));
-        let od = fs::read_to_string(device.join(OD))
+        let mut od = fs::read_to_string(device.join(OD))
             .map(|text| Overdrive::parse(&text, model.is_some()))
             .unwrap_or_default();
+        let boundaries = boundaries::status(&device, &device_id, &od, lact);
+        boundaries.restrict_scalar_range(&mut od);
         let reason = if lact {
             Some("LACT is managing GPU tuning.")
         } else {
-            od.reason()
+            boundaries
+                .scalar_reason(od.offset_mv)
+                .or_else(|| od.reason())
         };
         let calibration_references_mv = if model == Some("AMD Radeon RX 6600 XT") {
             fs::read(device.join("pp_table"))
@@ -305,8 +326,15 @@ pub fn cards(driver: &Path, lact: bool) -> io::Result<Vec<Card>> {
                 .err()
                 .map(|e| format!("{e:#}"))
         });
+        let can_test_references = calibration_references_mv.is_some() && reference_reason.is_none();
         cards.push(Card {
-            can_test_references: calibration_references_mv.is_some() && reference_reason.is_none(),
+            boundaries,
+            can_test_references,
+            can_test_reference_clocks: can_test_references
+                && od
+                    .sclk_max_mhz
+                    .zip(od.sclk_limit_max_mhz)
+                    .is_some_and(|(current, max)| current < max),
             reference_reason,
             calibration_references_mv,
             pci_bus_id: bdf,
@@ -324,6 +352,10 @@ pub fn cards(driver: &Path, lact: bool) -> io::Result<Vec<Card>> {
     }
     cards.sort_by(|a, b| a.pci_bus_id.cmp(&b.pci_bus_id));
     Ok(cards)
+}
+
+pub fn device_id(device: &Path) -> io::Result<String> {
+    read_trimmed(&device.join("device"))
 }
 
 pub fn read_table(device: &Path) -> io::Result<Overdrive> {
@@ -358,11 +390,43 @@ fn power_cap(device: &Path) -> io::Result<Option<(PathBuf, u64)>> {
 
 /// The same pinned hwmon attribute and original cap must survive errors
 /// between a firmware commit and the verified restoration of its power cap.
-#[derive(Debug)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PendingPowerCap {
+    #[serde(skip)]
     path: PathBuf,
     pub original: u64,
     firmware_cap: Option<u64>,
+}
+
+impl PendingPowerCap {
+    pub fn capture(device: &Path) -> io::Result<Option<Self>> {
+        Ok(pending_power_cap(power_cap(device)?))
+    }
+
+    pub fn adopt_external_value(&mut self) -> io::Result<bool> {
+        let current = read_trimmed(&self.path)?
+            .parse::<u64>()
+            .map_err(io::Error::other)?;
+        if current == self.original || Some(current) == self.firmware_cap {
+            return Ok(false);
+        }
+        self.original = current;
+        Ok(true)
+    }
+
+    pub fn rebind(&mut self, device: &Path) {
+        // Old process fd numbers have no meaning after restart. Resolve only
+        // through the freshly pinned board. A missing monitor remains unreadable.
+        self.path = fs::read_dir(device.join("hwmon"))
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| read_trimmed(&path.join("name")).ok().as_deref() == Some("amdgpu"))
+            .unwrap_or_else(|| device.join("hwmon"))
+            .join("power1_cap");
+    }
 }
 
 #[derive(Debug)]
@@ -377,6 +441,76 @@ impl std::error::Error for ControlChanged {}
 
 pub fn restore_cap(pending: &mut Option<PendingPowerCap>) -> anyhow::Result<()> {
     restore_cap_with(pending, |path, mv| fs::write(path, mv.to_string()), false)
+}
+
+// During rollback a cap problem must not strand an independently owned clock or voltage.
+// Keep the receipt across commits and report any unresolved cap after the GPU readback.
+struct CapProtection {
+    restoring: bool,
+    baseline_error: Option<anyhow::Error>,
+    cap_error: Option<anyhow::Error>,
+}
+
+impl CapProtection {
+    fn new(restoring: bool) -> Self {
+        Self {
+            restoring,
+            baseline_error: None,
+            cap_error: None,
+        }
+    }
+
+    fn prepare(
+        &mut self,
+        device: &Path,
+        pending: &mut Option<PendingPowerCap>,
+        write_cap: impl FnOnce(&Path, u64) -> io::Result<()>,
+    ) -> anyhow::Result<()> {
+        use anyhow::Context;
+        if self.restoring {
+            if let Some(cap) = pending {
+                match cap.adopt_external_value() {
+                    Ok(true) => self.baseline_error = Some(ControlChanged(
+                        "power cap changed externally; restoring the owned GPU settings and retaining the external cap",
+                    ).into()),
+                    Err(e) => self.baseline_error = Some(anyhow::Error::from(e).context("cannot read the cap before GPU rollback")),
+                    Ok(false) => {}
+                }
+                return Ok(());
+            }
+        } else {
+            restore_cap_with(pending, write_cap, false)?;
+        }
+        match power_cap(device).context("reading the current power cap") {
+            Ok(cap) => *pending = pending_power_cap(cap),
+            Err(error) if self.restoring => self.baseline_error = Some(error),
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    }
+
+    fn after_commit(
+        &mut self,
+        pending: &mut Option<PendingPowerCap>,
+        write_cap: impl FnOnce(&Path, u64) -> io::Result<()>,
+    ) -> anyhow::Result<()> {
+        let result = restore_cap_with(pending, write_cap, true);
+        if self.restoring {
+            self.cap_error = result.err();
+            Ok(())
+        } else {
+            result
+        }
+    }
+
+    fn finish(self) -> anyhow::Result<()> {
+        if let Some(error) = self.cap_error {
+            return Err(
+                error.context("Radeon GPU settings restored; could not verify the power cap")
+            );
+        }
+        self.baseline_error.map_or(Ok(()), Err)
+    }
 }
 
 fn restore_cap_with(
@@ -412,7 +546,7 @@ fn restore_cap_with(
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ScanSettings {
     pub offset_mv: i32,
     // An offset and an absolute ceiling are distinct sysfs protocols.
@@ -478,11 +612,13 @@ pub fn change(
     device: &Path,
     settings: ScanSettings,
     pending: &mut Option<PendingPowerCap>,
+    restoring: bool,
 ) -> anyhow::Result<()> {
     change_with(
         device,
         settings,
         pending,
+        restoring,
         |command| fs::write(device.join(OD), command),
         |path, v| fs::write(path, v.to_string()),
     )
@@ -492,13 +628,14 @@ pub(crate) fn change_with(
     device: &Path,
     settings: ScanSettings,
     pending: &mut Option<PendingPowerCap>,
+    restoring: bool,
     mut write_od: impl FnMut(&str) -> io::Result<()>,
     mut write_cap: impl FnMut(&Path, u64) -> io::Result<()>,
 ) -> anyhow::Result<()> {
     use anyhow::{ensure, Context};
     // Complete a previously interrupted cap restoration before sampling a new baseline.
-    restore_cap_with(pending, &mut write_cap, false)?;
-    let cap = power_cap(device).context("reading the current power cap")?;
+    let mut protection = CapProtection::new(restoring);
+    protection.prepare(device, pending, &mut write_cap)?;
     write_od(&format!("vo {}\n", settings.offset_mv)).context("staging the voltage offset")?;
     if let Some(mhz) = settings.sclk_offset_mhz {
         // smu_v14_0_2_od_edit_dpm_table takes one parameter for GfxclkFoffset.
@@ -510,7 +647,18 @@ pub(crate) fn change_with(
     if let Some(mhz) = settings.mclk_max_mhz {
         write_od(&format!("m 1 {mhz}\n")).context("staging the maximum MCLK")?;
     }
-    *pending = cap.map(|(path, original)| {
+    let committed = write_od("c\n");
+    protection.after_commit(pending, write_cap)?;
+    committed.context("committing AMD scan settings")?;
+    ensure!(
+        settings.read_owned(&read_table(device)?)? == settings,
+        "AMD scan settings readback did not match {settings:?}"
+    );
+    protection.finish()
+}
+
+fn pending_power_cap(cap: Option<(PathBuf, u64)>) -> Option<PendingPowerCap> {
+    cap.map(|(path, original)| {
         let firmware_cap = read_trimmed(&path.with_file_name("power1_cap_default"))
             .ok()
             .and_then(|v| v.parse().ok());
@@ -519,15 +667,7 @@ pub(crate) fn change_with(
             original,
             firmware_cap,
         }
-    });
-    let committed = write_od("c\n");
-    restore_cap_with(pending, write_cap, true)?;
-    committed.context("committing AMD scan settings")?;
-    ensure!(
-        settings.read_owned(&read_table(device)?)? == settings,
-        "AMD scan settings readback did not match {settings:?}"
-    );
-    Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -545,6 +685,7 @@ mod tests {
         table[..7].copy_from_slice(&[0xa6, 9, 18, 0, 2, 0x22, 3]);
         table[15] = 0x83;
         table[802] = 6;
+        table[0x680] = 1;
         table[0x734] = 3;
         for (i, raw) in [3000u16, 3400, 3800, 4175, 4800].iter().enumerate() {
             table[0x382 + 2 * i..0x384 + 2 * i].copy_from_slice(&raw.to_le_bytes());
@@ -554,7 +695,7 @@ mod tests {
             Some([750., 850., 950., 1043.75, 1200.])
         );
         assert!(navi23_reference_mv(&table[..100]).is_none());
-        for offset in [0, 2, 3, 4, 5, 15, 802, 0x734] {
+        for offset in [0, 2, 3, 4, 5, 15, 802, 0x680, 0x734] {
             table[offset] ^= 1;
             assert!(navi23_reference_mv(&table).is_none());
             table[offset] ^= 1;
@@ -740,6 +881,7 @@ mod tests {
                 sclk_max_mhz: None,
             },
             &mut pending,
+            false,
             |command| {
                 commands.push(command.to_owned());
                 if command == "c\n" {
@@ -762,6 +904,7 @@ mod tests {
                 sclk_max_mhz: None
             },
             &mut pending,
+            false,
             |_| Ok(()),
             |path, v| fs::write(path, v.to_string())
         )

@@ -15,7 +15,9 @@ pub fn decode(table: &[u8]) -> Option<References> {
         || table[..7] != [0xa6, 9, 18, 0, 2, 0x22, 3]
         || table[15..17] != [0x83, 0]
         || table[802..806] != 6u32.to_le_bytes()
+        || table[0x680] != 1 // GfxclkSource must select DFLL, rather than PLL.
         || table[0x734] != 3
+    // DfllDroopModelSelect must select the per-part model.
     {
         return None;
     }
@@ -36,14 +38,14 @@ fn hwmon(device: &Path) -> Result<PathBuf> {
     bail!("Missing amdgpu hardware monitor")
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Controls {
     pub clocks: ScanSettings,
     min_core: i32,
     mode: String,
     profile: u32,
     fan: u32,
-    cap: u64,
+    cap: Option<u64>,
     default_cap: u64,
     features: u64,
 }
@@ -87,7 +89,9 @@ impl Controls {
                 .context("Missing power profile index")?
                 .parse()?,
             fan: read_trimmed(&hw.join("pwm1_enable"))?.parse()?,
-            cap: read_trimmed(&hw.join("power1_cap"))?.parse()?,
+            cap: read_trimmed(&hw.join("power1_cap"))
+                .ok()
+                .and_then(|v| v.parse().ok()),
             default_cap: read_trimmed(&hw.join("power1_cap_default"))?.parse()?,
             features: (u64::from(value(words[2])?) << 32) | u64::from(value(words[4])?),
         })
@@ -111,7 +115,7 @@ impl Controls {
         );
         ensure!(
             self.mode == "auto" && self.profile == 0 && self.fan == 2
-                && self.cap > 0 && self.cap == self.default_cap && self.clocks.offset_mv == 0,
+                && self.default_cap > 0 && self.cap == Some(self.default_cap) && self.clocks.offset_mv == 0,
             "Firmware reference trials require automatic performance and fan control, the default power profile and power cap, and a zero voltage offset"
         );
         Ok(())
@@ -133,31 +137,41 @@ impl Controls {
         }
         if self.clocks != observed.clocks || self.min_core != observed.min_core {
             let path = device.join(OD);
-            fs::write(&path, format!("s 0 {}\n", self.min_core))?;
-            fs::write(
-                &path,
-                format!(
-                    "s 1 {}\n",
-                    self.clocks
-                        .sclk_max_mhz
-                        .context("missing captured core clock")?
-                ),
-            )?;
-            fs::write(
-                &path,
-                format!(
-                    "m 1 {}\n",
-                    self.clocks
-                        .mclk_max_mhz
-                        .context("missing captured memory clock")?
-                ),
-            )?;
-            fs::write(&path, format!("vo {}\n", self.clocks.offset_mv))?;
+            if self.min_core != observed.min_core {
+                fs::write(&path, format!("s 0 {}\n", self.min_core))?;
+            }
+            if self.clocks.sclk_max_mhz != observed.clocks.sclk_max_mhz {
+                fs::write(
+                    &path,
+                    format!(
+                        "s 1 {}\n",
+                        self.clocks
+                            .sclk_max_mhz
+                            .context("missing captured core clock")?
+                    ),
+                )?;
+            }
+            if self.clocks.mclk_max_mhz != observed.clocks.mclk_max_mhz {
+                fs::write(
+                    &path,
+                    format!(
+                        "m 1 {}\n",
+                        self.clocks
+                            .mclk_max_mhz
+                            .context("missing captured memory clock")?
+                    ),
+                )?;
+            }
+            if self.clocks.offset_mv != observed.clocks.offset_mv {
+                fs::write(&path, format!("vo {}\n", self.clocks.offset_mv))?;
+            }
             fs::write(&path, "c\n")?;
         }
         let hw = hwmon(device)?;
-        if read_trimmed(&hw.join("power1_cap"))?.parse::<u64>()? != self.cap {
-            fs::write(hw.join("power1_cap"), self.cap.to_string())?;
+        if let Some(cap) = self.cap {
+            if read_trimmed(&hw.join("power1_cap"))?.parse::<u64>()? != cap {
+                fs::write(hw.join("power1_cap"), cap.to_string())?;
+            }
         }
         if self.fan != observed.fan {
             fs::write(hw.join("pwm1_enable"), self.fan.to_string())?;
@@ -165,25 +179,55 @@ impl Controls {
         if self.mode != observed.mode {
             fs::write(device.join("power_dpm_force_performance_level"), &self.mode)?;
         }
+        let mut after = Self::capture(device)?;
+        if self.cap.is_none() {
+            // Cleanup can still confirm all other controls if the cap was already unreadable.
+            after.cap = None;
+        }
         ensure!(
-            Self::capture(device)? == *self,
+            after == *self,
             "Could not restore pre-trial GPU controls after PowerPlay reset"
         );
         Ok(())
     }
 }
 
+type CoreWriter = fn(&Path, i32) -> Result<()>;
+fn core_writer() -> CoreWriter {
+    |device, mhz| {
+        let path = device.join(OD);
+        fs::write(&path, format!("s 1 {mhz}\n"))?;
+        fs::write(path, "c\n")?;
+        Ok(())
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Trial {
+    #[serde(skip)]
+    pub(crate) record: Option<std::sync::Arc<crate::amd_recovery::Record>>,
     original: Vec<u8>,
     owned: Vec<u8>,
     // For an ambiguous sysfs failure either previous or attempted bytes can be visible.
     previous: Option<Vec<u8>>,
     controls: Controls,
     observed_after_reset: Option<Controls>,
+    owned_core: Option<i32>,
+    // A sysfs write that reports failure can leave an invisible staged clock.
+    previous_core: Option<i32>,
+    #[serde(skip, default = "core_writer")]
+    write_core: CoreWriter,
 }
 
 impl Trial {
-    pub fn acquire(device: &Path, expected: References) -> Result<Self> {
+    fn checkpoint(&self) -> Result<()> {
+        if let Some(record) = &self.record {
+            record.write("references", self)?;
+        }
+        Ok(())
+    }
+
+    pub fn acquire(device: &Path, expected: References, core: Option<i32>) -> Result<Self> {
         ensure!(
             read_trimmed(&device.join("vendor"))? == "0x1002"
                 && read_trimmed(&device.join("device"))? == "0x73ff"
@@ -198,7 +242,23 @@ impl Trial {
         );
         // Verify a kernel-writable interface without issuing a write.
         let controls = Controls::check_start(device)?;
+        if let Some(clock) = core {
+            ensure!(
+                controls.clocks.sclk_max_mhz == Some(clock),
+                "Core clock changed before acquiring the reference lease"
+            );
+            ensure!(
+                read_table(device)?
+                    .sclk_limit_max_mhz
+                    .is_some_and(|max| clock < max),
+                "No available core clock headroom for reference trials"
+            );
+        }
         Ok(Self {
+            owned_core: core,
+            previous_core: None,
+            record: None,
+            write_core: core_writer(),
             owned: original.clone(),
             original,
             previous: None,
@@ -211,12 +271,33 @@ impl Trial {
         self.controls.clocks
     }
     pub fn pending_recovery(&self) -> bool {
-        self.previous.is_some()
+        self.previous.is_some() || self.previous_core.is_some()
     }
+    pub fn core(&self) -> Option<i32> {
+        self.owned_core
+    }
+    pub(crate) fn validate_recovery_image(&self) -> Result<()> {
+        let baseline =
+            decode(&self.original).context("Invalid original PowerPlay recovery table")?;
+        for image in std::iter::once(&self.owned).chain(self.previous.iter()) {
+            let refs = decode(image).context("Invalid trial PowerPlay recovery table")?;
+            ensure!(
+                image[..REF_START] == self.original[..REF_START]
+                    && image[REF_START + 10..] == self.original[REF_START + 10..]
+                    && baseline
+                        .iter()
+                        .zip(refs)
+                        .all(|(start, v)| matches!(start.checked_sub(v), Some(0 | 25 | 50))),
+                "Recorded PowerPlay table contains changes outside the trial references"
+            );
+        }
+        Ok(())
+    }
+
     pub fn original_references(&self) -> References {
         decode(&self.original).expect("validated table")
     }
-    fn precheck(&self, device: &Path) -> Result<Vec<u8>> {
+    fn precheck(&self, device: &Path) -> Result<(Vec<u8>, Controls)> {
         let live = fs::read(device.join("pp_table"))?;
         if live != self.owned && self.previous.as_ref() != Some(&live) {
             return Err(ControlChanged(
@@ -225,13 +306,26 @@ impl Trial {
             .into());
         }
         let controls = Controls::capture(device)?;
-        if controls != self.controls && self.observed_after_reset.as_ref() != Some(&controls) {
+        let mut allowed = self.controls.clone();
+        if allowed.cap.is_none() {
+            // Only rollback can adopt an unreadable cap. Never claim its value on readback.
+            allowed.cap = controls.cap;
+        }
+        if let Some(mhz) = self.owned_core {
+            allowed.clocks.sclk_max_mhz = Some(mhz);
+        }
+        let mut previous = allowed.clone();
+        previous.clocks.sclk_max_mhz = self.previous_core;
+        if controls != allowed
+            && controls != previous
+            && self.observed_after_reset.as_ref() != Some(&controls)
+        {
             return Err(ControlChanged(
                 "GPU controls changed externally; leaving this configuration intact",
             )
             .into());
         }
-        Ok(live)
+        Ok((live, controls))
     }
 
     fn upload(
@@ -241,7 +335,7 @@ impl Trial {
         desired: Vec<u8>,
         writer: impl FnOnce(&Path, &[u8]) -> Result<()>,
     ) -> Result<()> {
-        if fs::read(device.join("pp_table"))? != live {
+        if self.precheck(device)?.0 != live {
             return Err(
                 ControlChanged("PowerPlay table changed before upload; leaving it intact").into(),
             );
@@ -249,8 +343,10 @@ impl Trial {
         self.previous = Some(live);
         self.owned = desired;
         let path = device.join("pp_table");
+        self.checkpoint()?;
         let sent = writer(&path, &self.owned);
         self.observed_after_reset = Controls::capture(device).ok();
+        self.checkpoint()?;
         sent.context("PowerPlay firmware upload failed")?;
         ensure!(
             fs::read(path)? == self.owned,
@@ -265,6 +361,7 @@ impl Trial {
             // result of our own writes for the next conditional cleanup.
             if let Ok(partial) = Controls::capture(device) {
                 self.observed_after_reset = Some(partial);
+                self.checkpoint()?;
             }
             return Err(error);
         }
@@ -274,7 +371,26 @@ impl Trial {
         );
         self.previous = None;
         self.observed_after_reset = None;
-        Ok(())
+        self.checkpoint()
+    }
+
+    fn set_core(&mut self, device: &Path, target: i32) -> Result<()> {
+        let (_, before) = self.precheck(device)?;
+        let current = before.clocks.sclk_max_mhz.context("Missing core clock")?;
+        if self.previous_core.is_none() && self.owned_core == Some(target) {
+            return Ok(());
+        }
+        self.previous_core = Some(current);
+        self.owned_core = Some(target);
+        self.checkpoint()?;
+        (self.write_core)(device, target)?;
+        let (_, after) = self.precheck(device)?;
+        ensure!(
+            after.clocks.sclk_max_mhz == Some(target),
+            "Reference trial core clock readback differs after commit"
+        );
+        self.previous_core = None;
+        self.checkpoint()
     }
 
     pub fn set(
@@ -282,16 +398,34 @@ impl Trial {
         device: &Path,
         expected: References,
         steps: [u8; 5],
+        core: Option<(i32, i32)>,
     ) -> Result<References> {
         ensure!(
-            self.previous.is_none(),
+            !self.pending_recovery(),
             "Release and restore the pending PowerPlay trial before another change"
         );
-        let live = self.precheck(device)?;
+        let (live, _) = self.precheck(device)?;
         ensure!(
             decode(&live) == Some(expected),
             "Firmware references changed since last read"
         );
+        let original_core = self
+            .controls
+            .clocks
+            .sclk_max_mhz
+            .context("Missing original core ceiling")?;
+        ensure!(
+            core.map(|(expected, _)| expected) == self.owned_core,
+            "Missing or stale expected reference trial core clock"
+        );
+        if let Some((_, target)) = core {
+            ensure!(
+                read_table(device)?
+                    .sclk_limit_max_mhz
+                    .is_some_and(|max| (original_core..=max).contains(&target)),
+                "Reference trial core clock outside the captured baseline and driver limit"
+            );
+        }
         let mut next = self.original.clone();
         let original_refs = self.original_references();
         for (i, step) in steps.into_iter().enumerate() {
@@ -307,15 +441,59 @@ impl Trial {
         let references = decode(&next)
             .context("Steps must preserve positive strictly increasing reference voltages")?;
         if live != next {
+            if self.owned_core.is_some() {
+                self.set_core(device, original_core)?;
+            }
             self.upload(device, live, next, write_table)?;
+        }
+        if let Some((_, target)) = core {
+            self.set_core(device, target)?;
         }
         Ok(references)
     }
 
     pub fn restore(&mut self, device: &Path, lact: bool) -> Result<()> {
-        let live = self.precheck(device)?;
-        if self.previous.is_none() && live == self.original {
-            return Ok(());
+        let mut cap_notice = None;
+        let live = match self.precheck(device) {
+            Ok((live, _)) => live,
+            Err(error) if error.is::<ControlChanged>() && !lact => {
+                let live = fs::read(device.join("pp_table"))?;
+                if live != self.owned && self.previous.as_ref() != Some(&live) {
+                    return Err(error);
+                }
+                let observed = Controls::capture(device)?;
+                let mut expected = self.controls.clone();
+                if self.owned_core.is_some()
+                    && observed.clocks.sclk_max_mhz != self.controls.clocks.sclk_max_mhz
+                {
+                    expected.clocks.sclk_max_mhz = self.owned_core;
+                }
+                // A reset can return just the clock to our original ceiling. A table
+                // upload can reset the power cap too, so protect any new owner's value.
+                expected.cap = observed.cap;
+                if observed != expected {
+                    return Err(error);
+                }
+                if self.owned_core.is_some() {
+                    self.owned_core = observed.clocks.sclk_max_mhz;
+                }
+                if self.controls.cap != observed.cap {
+                    cap_notice = Some(if observed.cap.is_some() {
+                        "Power cap changed externally; owned Radeon settings restored and external cap preserved"
+                    } else {
+                        "Owned Radeon settings restored; power cap was unreadable before rollback and cannot be verified"
+                    });
+                }
+                self.controls.cap = observed.cap;
+                live
+            }
+            Err(error) => return Err(error),
+        };
+        let restore_core = self.owned_core.is_some()
+            && (self.owned_core != self.controls.clocks.sclk_max_mhz
+                || self.previous_core.is_some());
+        if !self.pending_recovery() && live == self.original && !restore_core {
+            return cap_notice.map_or(Ok(()), |msg| Err(ControlChanged(msg).into()));
         }
         if lact {
             return Err(
@@ -323,7 +501,19 @@ impl Trial {
             );
         }
         // Retrying the write even on identical cached bytes is necessary after an SMU error.
-        self.upload(device, live, self.original.clone(), write_table)
+        if restore_core {
+            self.set_core(
+                device,
+                self.controls
+                    .clocks
+                    .sclk_max_mhz
+                    .context("Missing original core ceiling")?,
+            )?;
+        }
+        if self.previous.is_some() || live != self.original {
+            self.upload(device, live, self.original.clone(), write_table)?;
+        }
+        cap_notice.map_or(Ok(()), |msg| Err(ControlChanged(msg).into()))
     }
 }
 
@@ -367,6 +557,7 @@ pub(crate) mod tests {
         table[..7].copy_from_slice(&[0xa6, 9, 18, 0, 2, 0x22, 3]);
         table[15] = 0x83;
         table[802] = 6;
+        table[0x680] = 1;
         table[0x734] = 3;
         for (i, q2) in Q2.iter().enumerate() {
             table[REF_START + 2 * i..REF_START + 2 * i + 2].copy_from_slice(&q2.to_le_bytes());
@@ -375,24 +566,113 @@ pub(crate) mod tests {
         table
     }
 
+    pub fn simulate_clock(device: &Path, mhz: i32) -> Result<()> {
+        let path = device.join(OD);
+        let before = read_table(device)?
+            .sclk_max_mhz
+            .context("Missing simulated clock")?;
+        let text = fs::read_to_string(&path)?;
+        fs::write(
+            path,
+            text.replacen(&format!("1: {before}Mhz"), &format!("1: {mhz}Mhz"), 1),
+        )?;
+        Ok(())
+    }
+
+    pub fn use_simulated_clock(trial: &mut Trial) {
+        trial.write_core = simulate_clock;
+    }
+
+    #[test]
+    fn ambiguous_staged_clock_retries_even_when_original_still_reads_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let original = fixture(d);
+        let mut trial = Trial::acquire(d, Q2, Some(2491)).unwrap();
+        trial.write_core = |device, target| {
+            fs::write(device.join("staged_core"), target.to_string())?;
+            bail!("injected OD commit failure")
+        };
+        let next = trial.set(d, Q2, [1; 5], Some((2491, 2491))).unwrap();
+        assert!(trial.set(d, next, [1; 5], Some((2491, 2591))).is_err());
+        assert_eq!(trial.previous_core, Some(2491));
+        assert_eq!(read_table(d).unwrap().sclk_max_mhz, Some(2491));
+        trial.write_core = |device, target| {
+            fs::write(device.join("staged_core"), target.to_string())?;
+            simulate_clock(device, target)
+        };
+        trial.restore(d, false).unwrap();
+        assert_eq!(fs::read_to_string(d.join("staged_core")).unwrap(), "2491");
+        assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
+        assert!(!trial.pending_recovery());
+    }
+
+    #[test]
+    fn unexpected_core_or_power_cap_ends_ownership_without_overwriting_controls() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let original = fixture(d);
+        let mut trial = Trial::acquire(d, Q2, Some(2491)).unwrap();
+        use_simulated_clock(&mut trial);
+        let refs = trial
+            .set(d, Q2, [0, 1, 1, 1, 1], Some((2491, 2541)))
+            .unwrap();
+        simulate_clock(d, 2550).unwrap();
+        assert!(trial.restore(d, false).unwrap_err().is::<ControlChanged>());
+        assert_eq!(decode(&fs::read(d.join("pp_table")).unwrap()), Some(refs));
+        simulate_clock(d, 2541).unwrap();
+        let cap = d.join("hwmon/hwmon0/power1_cap");
+        fs::write(&cap, "95000000").unwrap();
+        assert!(trial.restore(d, false).unwrap_err().is::<ControlChanged>());
+        assert_eq!(fs::read_to_string(cap).unwrap(), "95000000");
+        assert_eq!(read_table(d).unwrap().sclk_max_mhz, Some(2491));
+        assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
+    }
+
+    #[test]
+    fn clock_reset_to_acquired_baseline_restores_the_exact_owned_table() {
+        for unreadable_cap in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = tmp.path();
+            let original = fixture(d);
+            let mut trial = Trial::acquire(d, Q2, Some(2491)).unwrap();
+            use_simulated_clock(&mut trial);
+            trial
+                .set(d, Q2, [0, 1, 1, 1, 1], Some((2491, 2541)))
+                .unwrap();
+            simulate_clock(d, 2491).unwrap();
+            if unreadable_cap {
+                let cap = d.join("hwmon/hwmon0/power1_cap");
+                fs::write(&cap, "unreadable").unwrap();
+                let error = trial.restore(d, false).unwrap_err();
+                assert!(error.to_string().contains("cannot be verified"));
+                assert_eq!(fs::read_to_string(cap).unwrap(), "unreadable");
+            } else {
+                trial.restore(d, false).unwrap();
+            }
+            assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
+            assert_eq!(read_table(d).unwrap().sclk_max_mhz, Some(2491));
+        }
+    }
+
     #[test]
     fn one_changed_reference_keeps_all_other_bytes_and_restores_exact_image() {
         let root = tempfile::tempdir().unwrap();
         let d = root.path();
         let original = fixture(d);
-        let mut trial = Trial::acquire(d, Q2).unwrap();
-        assert_eq!(trial.set(d, Q2, [0; 5]).unwrap(), Q2);
-        let next = trial.set(d, Q2, [0, 0, 2, 0, 0]).unwrap();
+        let mut trial = Trial::acquire(d, Q2, None).unwrap();
+        assert_eq!(trial.set(d, Q2, [0; 5], None).unwrap(), Q2);
+        let next = trial.set(d, Q2, [0, 0, 2, 0, 0], None).unwrap();
         assert_eq!(next, [3000, 3400, 3750, 4200, 4800]);
         let mut intended = original.clone();
         intended[REF_START + 4..REF_START + 6].copy_from_slice(&3750u16.to_le_bytes());
         assert_eq!(fs::read(d.join("pp_table")).unwrap(), intended);
-        assert!(trial.set(d, Q2, [0; 5]).is_err());
-        assert!(trial.set(d, next, [0, 0, 3, 0, 0]).is_err());
+        assert!(trial.set(d, Q2, [0; 5], None).is_err());
+        assert!(trial.set(d, next, [0, 0, 3, 0, 0], None).is_err());
         intended[999] ^= 1;
         fs::write(d.join("pp_table"), &intended).unwrap();
         assert!(trial
-            .set(d, next, [0; 5])
+            .set(d, next, [0; 5], None)
             .unwrap_err()
             .is::<ControlChanged>());
         assert!(trial.restore(d, false).unwrap_err().is::<ControlChanged>());
@@ -402,7 +682,7 @@ pub(crate) mod tests {
         trial.restore(d, false).unwrap();
         assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
         fs::write(d.join("revision"), "0xc7").unwrap();
-        assert!(Trial::acquire(d, Q2).is_err());
+        assert!(Trial::acquire(d, Q2, None).is_err());
     }
 
     #[test]
@@ -411,7 +691,7 @@ pub(crate) mod tests {
         let d = root.path();
         let original = fixture(d);
         let cap = d.join("hwmon/hwmon0/power1_cap");
-        let mut trial = Trial::acquire(d, Q2).unwrap();
+        let mut trial = Trial::acquire(d, Q2, None).unwrap();
         let mut next = original.clone();
         next[REF_START..REF_START + 2].copy_from_slice(&2975u16.to_le_bytes());
         let failed_upload = |path: &Path, bytes: &[u8]| -> Result<()> {
@@ -422,7 +702,7 @@ pub(crate) mod tests {
         assert!(trial
             .upload(d, original.clone(), next.clone(), failed_upload)
             .is_err());
-        assert!(trial.set(d, decode(&next).unwrap(), [0; 5]).is_err());
+        assert!(trial.set(d, decode(&next).unwrap(), [0; 5], None).is_err());
         assert!(trial
             .upload(d, next, original.clone(), failed_upload)
             .is_err());
@@ -432,6 +712,6 @@ pub(crate) mod tests {
         assert!(trial.previous.is_none());
         assert_eq!(fs::read_to_string(cap).unwrap(), "100000000");
         fs::write(d.join("power_dpm_force_performance_level"), "manual").unwrap();
-        assert!(Trial::acquire(d, Q2).is_err());
+        assert!(Trial::acquire(d, Q2, None).is_err());
     }
 }

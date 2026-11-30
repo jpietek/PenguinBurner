@@ -177,14 +177,31 @@ def amd_set_offset(
 
 
 def amd_set_references(
-    pci_bus_id: str, expected_q2: tuple[int, ...], steps_down: tuple[int, ...],
+    pci_bus_id: str, expected_q2: tuple[int, ...], steps_down: tuple[int, ...], *,
+    expected_sclk_max_mhz: int | None = None, target_sclk_max_mhz: int | None = None,
 ) -> dict[str, Any]:
     """Lease the selected card and stage a bounded change to its calibration references."""
-    return daemon_payload_request(
-        {"method": "amd_set_references", "pci_bus_id": pci_bus_id,
-         "expected_references_q2": list(expected_q2), "steps_down": list(steps_down), "temporary": True},
-        socket_path=_resolved_socket_path(None), timeout_s=GPU_WRITE_TIMEOUT_S,
-    )
+    payload = {"method": "amd_set_references", "pci_bus_id": pci_bus_id,
+               "expected_references_q2": list(expected_q2), "steps_down": list(steps_down), "temporary": True}
+    if (expected_sclk_max_mhz is None) != (target_sclk_max_mhz is None):
+        raise ValueError("Both expected and target core ceilings are required")
+    if target_sclk_max_mhz is not None:
+        payload.update(expected_sclk_max_mhz=expected_sclk_max_mhz, target_sclk_max_mhz=target_sclk_max_mhz)
+    return daemon_payload_request(payload, socket_path=_resolved_socket_path(None), timeout_s=GPU_WRITE_TIMEOUT_S)
+
+
+def amd_set_boundaries(
+    pci_bus_id: str, expected_mv: tuple[int, ...], offsets_mv: tuple[int, ...], *,
+    expected_core_mhz: int | None = None, target_core_mhz: int | None = None,
+) -> dict[str, Any]:
+    """Compare and update the six signed OverDrive boundaries on one leased card."""
+    payload = {"method": "amd_set_boundaries", "pci_bus_id": pci_bus_id,
+               "expected_offsets_mv": list(expected_mv), "offsets_mv": list(offsets_mv), "temporary": True}
+    if (expected_core_mhz is None) != (target_core_mhz is None):
+        raise ValueError("Both expected and target core clocks are required")
+    if target_core_mhz is not None:
+        payload.update(expected_core_mhz=expected_core_mhz, target_core_mhz=target_core_mhz)
+    return daemon_payload_request(payload, socket_path=_resolved_socket_path(None), timeout_s=GPU_WRITE_TIMEOUT_S)
 
 
 def amd_release_offset(pci_bus_id: str) -> dict[str, Any]:

@@ -60,8 +60,8 @@ def add_amd_arguments(parser):
     )
     parser.add_argument(
         "--amd-profile",
-        choices=("efficiency", "performance", "five-zone"),
-        help="Efficiency lowers the global offset. Performance also scans higher clocks. Five-zone tests RX 6600 XT calibration references.",
+        choices=("efficiency", "performance", "five-zone", "six-zone"),
+        help="Efficiency lowers the global offset. Performance also scans higher clocks. Five-zone tests RX 6600 XT calibration references. Six-zone tests signed boundaries on supported Navi31/Navi48 drivers.",
     )
     memory = parser.add_mutually_exclusive_group()
     memory.add_argument(
@@ -149,11 +149,11 @@ def _run(args, diag):
         diag.log(
             f"Detected {len(status['cards'])} Radeon device(s); LACT active={status.get('lact_active')}; selected {json.dumps(public)}"
         )
-    if args.amd_profile == "five-zone":
+    if args.amd_profile in ("five-zone", "six-zone"):
         from cli.amd_references import run_reference_command
-        if any(value is not None for value in (args.amd_step_mv, args.amd_floor_mv, args.amd_core_boost_mhz, args.amd_vram_boost_mhz)) or args.amd_vram_max:
-            raise ValueError("Five-zone uses only reference-voltage trials. Remove global offset and clock options.")
-        return run_reference_command(card, diag, lact_active=status.get("lact_active", False))
+        if any(value is not None for value in (args.amd_step_mv, args.amd_floor_mv, args.amd_vram_boost_mhz)) or args.amd_vram_max:
+            raise ValueError("Calibration uses its own voltage trials. Remove global offset and VRAM options.")
+        return run_reference_command(card, diag, lact_active=status.get("lact_active", False), profile=args.amd_profile, boost_mhz=args.amd_core_boost_mhz)
     profile = args.amd_profile or (
         "performance"
         if args.amd_core_boost_mhz or args.amd_vram_boost_mhz or args.amd_vram_max

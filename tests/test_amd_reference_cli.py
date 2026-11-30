@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -9,14 +10,17 @@ import pytest
 
 from cli import amd, amd_references
 from runtime import daemon_client
+from stability.amd_opencl import AmdWorkloadInterrupted
+from stability.q2rtx.models import StabilityTestError
 
 BDF = "0000:03:00.0"
 BASE = (3000, 3400, 3800, 4200, 4800)
+OFFSETS = (-5, -12, 0, -10, -1, -6)
 
 
 @pytest.fixture
 def scan(monkeypatch, tmp_path):
-    state = {"values": BASE, "leased": False, "release_count": 0}
+    state = {"values": BASE, "offsets": OFFSETS, "leased": False, "release_count": 0}
     card = {
         "pci_bus_id": BDF,
         "board_id": "test",
@@ -27,27 +31,50 @@ def scan(monkeypatch, tmp_path):
 
     def rpc(req, **_kwargs):
         requests.append(req.copy())
+        six = "voltage_boundaries" in card
+        core_key = "sclk_offset_mhz" if six else "sclk_max_mhz"
+        reply_clock = "core_mhz" if six else core_key
         if req["method"] == "amd_status":
-            card["calibration_references_mv"] = [v / 4 for v in state["values"]]
+            if six:
+                card["voltage_boundaries"] = [
+                    {"offset_mv": v, "min_mv": -100 + i, "max_mv": 0}
+                    for i, v in enumerate(state["offsets"])
+                ]
+                card["offset_mv"] = state["offsets"][0]
+            else:
+                card["calibration_references_mv"] = [v / 4 for v in state["values"]]
             return {"cards": [card.copy()]}
         assert req["pci_bus_id"] == BDF
-        if req["method"] == "amd_set_references":
-            assert tuple(req["expected_references_q2"]) == state["values"]
-            assert req["temporary"] is True
-            state["leased"] = True
-            state["values"] = tuple(
-                v - 25 * n for v, n in zip(BASE, req["steps_down"], strict=True)
-            )
+        if req["method"] == "amd_release_offset":
+            assert state["leased"]
+            state.update(values=BASE, offsets=OFFSETS, leased=False, release_count=state["release_count"] + 1)
+            if "original_core" in state:
+                card[core_key] = state["original_core"]
         else:
-            assert req["method"] == "amd_release_offset" and state["leased"]
-            state.update(
-                values=BASE, leased=False, release_count=state["release_count"] + 1
-            )
-        return {"pci_bus_id": BDF, "references_q2": list(state["values"])}
+            assert req["temporary"] is True
+            if not state["leased"]:
+                state["original_core"] = card.get(core_key)
+            if "target_" + reply_clock in req:
+                assert req["expected_" + reply_clock] == card[core_key]
+                card[core_key] = req["target_" + reply_clock]
+            if six:
+                assert req["method"] == "amd_set_boundaries"
+                assert tuple(req["expected_offsets_mv"]) == state["offsets"]
+                state["offsets"] = tuple(req["offsets_mv"])
+            else:
+                assert req["method"] == "amd_set_references"
+                assert tuple(req["expected_references_q2"]) == state["values"]
+                state["values"] = tuple(
+                    v - 25 * n for v, n in zip(BASE, req["steps_down"], strict=True)
+                )
+            state["leased"] = True
+        data = {"offsets_mv": list(state["offsets"])} if six else {"references_q2": list(state["values"])}
+        return {"pci_bus_id": BDF, reply_clock: card.get(core_key), **data}
 
     @contextmanager
-    def meter(_pci, refs, **_kwargs):
-        assert tuple(refs) == tuple(v / 4 for v in BASE)
+    def meter(pci, refs, **_kwargs):
+        assert pci == BDF and state["leased"]
+        assert refs == (None if "voltage_boundaries" in card else tuple(v / 4 for v in BASE))
         yield SimpleNamespace(
             progress=lambda *_: None, result=lambda *_: {"measured": True}
         )
@@ -59,10 +86,20 @@ def scan(monkeypatch, tmp_path):
     monkeypatch.setattr(
         amd_references,
         "benchmark_amd_q2rtx",
-        lambda *_a, **_k: SimpleNamespace(fps_avg=60.0, measured_s=60.0),
+        lambda *_a, **_k: SimpleNamespace(fps_avg=60.0, measured_s=60.0, fps_min=None, fps_max=None),
     )
     monkeypatch.setenv("PENGUIN_BURNER_HOME", str(tmp_path))
     return state, card, requests
+
+
+@pytest.fixture
+def six_zone(scan):
+    _, card, _ = scan
+    card.pop("calibration_references_mv")
+    card.update(voltage_boundaries=[], can_test_boundaries=True, can_set_offset=False,
+                sclk_offset_mhz=-25, boundary_core_key="sclk_offset_mhz",
+                boundary_core_mhz=-25, boundary_core_max_mhz=50)
+    return scan
 
 
 def test_plan_and_conflicting_flags_do_not_acquire_a_lease(scan, capsys):
@@ -127,3 +164,134 @@ def test_unconfirmed_lease_reply_releases_the_card(scan, monkeypatch):
     with pytest.raises(RuntimeError, match="reply lost"):
         amd.dispatch_amd(["--amd-auto-uv", BDF, "--amd-profile", "five-zone"])
     assert not state["leased"] and state["release_count"] == 1
+
+
+def test_six_zone_preview_and_unsupported_ranges_are_read_only(six_zone, capsys):
+    _, card, requests = six_zone
+    flags = ["--amd-profile", "six-zone"]
+    assert amd.dispatch_amd(["--amd-plan", BDF, *flags, "--amd-core-boost-mhz", "25"]) == 0
+    plan = capsys.readouterr().out
+    assert str(list(OFFSETS)) in plan and "through 0 MHz" in plan
+    with pytest.raises(ValueError, match="writable calibration clock range"):
+        amd.dispatch_amd(["--amd-auto-uv", BDF, *flags, "--amd-core-boost-mhz", "76"])
+    card.update(can_test_boundaries=False, boundary_reason="Boundary interface is read-only")
+    with pytest.raises(ValueError, match="read-only"):
+        amd.dispatch_amd(["--amd-auto-uv", BDF, *flags])
+    assert {r["method"] for r in requests} == {"amd_status"}
+
+
+@pytest.mark.parametrize("boost", [None, 25])
+def test_six_zone_preserves_nonuniform_offsets_and_optional_signed_clock(
+    six_zone, monkeypatch, capsys, boost
+):
+    state, card, requests = six_zone
+    changed = (-15, *OFFSETS[1:])
+    checks = []
+
+    def opencl(pci, seconds, **_kw):
+        assert pci == BDF and state["leased"]
+        checks.append(("opencl", seconds))
+        return True
+
+    def bench(pci, seconds, **_kw):
+        assert pci == BDF and state["leased"]
+        checks.append(("q2rtx", seconds))
+        return SimpleNamespace(fps_avg=60.0, measured_s=seconds, fps_min=40.0, fps_max=70.0)
+
+    def run(original, limits, *, set_pair, measure, start_core_mhz, target_core_mhz, **_kw):
+        assert original == OFFSETS and limits == tuple((-100 + i, 0) for i in range(6))
+        assert (start_core_mhz, target_core_mhz) == ((-25, 0) if boost else (None, None))
+        set_pair(changed, target_core_mhz)
+        assert state["offsets"] == changed and card["sclk_offset_mhz"] == (0 if boost else -25)
+        assert measure(60) == {"measured": True, "opencl_passed": True, "q2rtx_passed": True,
+                               "q2rtx_fps_min": 40.0, "q2rtx_fps_max": 70.0}
+        return {"measured_profiles": {}}
+
+    monkeypatch.setattr(amd_references, "check_amd_opencl", opencl)
+    monkeypatch.setattr(amd_references, "benchmark_amd_q2rtx", bench)
+    monkeypatch.setattr(amd_references, "run_boundary_scan", run)
+    opts = ["--amd-core-boost-mhz", str(boost)] if boost else []
+    assert amd.dispatch_amd(["--amd-auto-uv", BDF, "--amd-profile", "six-zone", *opts]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert checks == [("opencl", 0), ("opencl", 60), ("q2rtx", 60)]
+    assert result["restored_offsets_mv"] == list(OFFSETS)
+    assert result["restored_curve_core_mhz"] == (-25 if boost else None)
+    assert not state["leased"] and card["sclk_offset_mhz"] == -25 and state["offsets"] == OFFSETS
+    writes = [r for r in requests if r["method"] != "amd_status"]
+    assert [r["method"] for r in writes] == ["amd_set_boundaries"] * 2 + ["amd_release_offset"]
+    assert all(("expected_core_mhz" in r) == bool(boost) for r in writes[:2])
+
+
+def test_foreign_change_during_six_zone_compute_stops_before_render_and_releases(
+    six_zone, monkeypatch
+):
+    state, _, _ = six_zone
+
+    def lose_readback(_pci, seconds, **_kw):
+        if seconds:
+            state["offsets"] = (0,) * 6
+        return True
+
+    def run(_base, _limits, *, measure, **_kw):
+        measure(60)
+
+    monkeypatch.setattr(amd_references, "check_amd_opencl", lose_readback)
+    monkeypatch.setattr(amd_references, "benchmark_amd_q2rtx", lambda *_, **_kw: pytest.fail("unverified board state"))
+    monkeypatch.setattr(amd_references, "run_boundary_scan", run)
+    with pytest.raises(RuntimeError, match="Voltage readback changed"):
+        amd.dispatch_amd(["--amd-auto-uv", BDF, "--amd-profile", "six-zone"])
+    assert not state["leased"] and state["release_count"] == 1
+
+
+@pytest.mark.parametrize("infrastructure_error", [False, True])
+def test_measured_device_loss_rejects_candidate_and_setup_errors_propagate(six_zone, monkeypatch, infrastructure_error):
+    state, _, _ = six_zone
+    error = StabilityTestError("renderer missing") if infrastructure_error else AmdWorkloadInterrupted("measured device loss")
+
+    def benchmark(*_a, **_kw):
+        raise error
+
+    def algorithm(original, _limits, *, measure, set_pair, **_kw):
+        set_pair((-15, *original[1:]))
+        assert measure(60) == {"opencl_passed": True, "q2rtx_passed": False, "reason": str(error)}
+        return {"measured_profiles": {}}
+
+    monkeypatch.setattr(amd_references, "benchmark_amd_q2rtx", benchmark)
+    monkeypatch.setattr(amd_references, "run_boundary_scan", algorithm)
+    command = ["--amd-auto-uv", BDF, "--amd-profile", "six-zone"]
+    if infrastructure_error:
+        with pytest.raises(StabilityTestError, match="renderer missing"):
+            amd.dispatch_amd(command)
+    else:
+        assert amd.dispatch_amd(command) == 0
+    assert not state["leased"] and state["release_count"] == 1 and state["offsets"] == OFFSETS
+
+
+@pytest.mark.parametrize(("clock_fps", "winner"), [(61, "clock"), (58, "voltage")])
+def test_five_zone_optional_core_uses_verified_efficiency_references(scan, monkeypatch, capsys, clock_fps, winner):
+    state, card, _ = scan
+    card.update(sclk_max_mhz=2491, sclk_limit_max_mhz=2600, can_test_reference_clocks=True)
+    steps = (0, 0, 1, 0, 0)
+    efficiency = {"steps_down": steps}
+
+    def curve(_base, *, set_steps, **_kw):
+        set_steps(steps)
+        assert card["sclk_max_mhz"] == 2491
+        return {"measured_profiles": {"efficiency": efficiency, "performance": {"avg_fps": 60, "winner": "voltage"}}}
+
+    def clock(original, verified, *, start_core_mhz, target_core_mhz, set_pair, **_kw):
+        assert original == BASE and verified is efficiency
+        assert (start_core_mhz, target_core_mhz) == (2491, 2516)
+        set_pair(verified["steps_down"], target_core_mhz)
+        assert card["sclk_max_mhz"] == 2516 and state["values"][2] == 3775
+        return {"sclk_max_mhz": target_core_mhz, "avg_fps": clock_fps, "clock_fallback": False,
+                "clock_trials": [{"sclk_max_mhz": target_core_mhz}], "winner": "clock"}
+
+    monkeypatch.setattr(amd_references, "run_reference_scan", curve)
+    monkeypatch.setattr(amd_references, "run_reference_clock_scan", clock)
+    assert amd.dispatch_amd(["--amd-auto-uv", BDF, "--amd-profile", "five-zone", "--amd-core-boost-mhz", "25"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["measured_profiles"]["performance"]["winner"] == winner
+    assert result["fixed_curve_clock"]["sclk_max_mhz"] == 2516 and result["clock_trials"]
+    assert result["restored_curve_core_mhz"] == card["sclk_max_mhz"] == 2491
+    assert state["values"] == BASE and state["release_count"] == 1

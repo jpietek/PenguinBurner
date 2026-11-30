@@ -41,7 +41,7 @@ Verified RTX 5080 examples; every GPU differs. Loaded clocks can fall below
 the requested target under power or thermal limits.
 Pre-optimized targets are included for RTX 30, 40, and 50 series cards.
 
-The **0.9.0-amd experimental branch** adds experimental Linux Radeon Efficiency and Performance scans. After verifying the undervolt, Performance can scan the RX 9070 XT’s signed core clock offset or test higher core and VRAM ceilings on supported desktop Navi 23 cards. The RX 9070 XT and RX 6600 XT are the first hardware qualification targets. [Radeon tester instructions](docs/release-notes-0.9.0+amd.md)
+The **0.9.0-amd experimental branch** adds Linux Radeon Efficiency and Performance scans. The default uses the global voltage offset. An RX 6600 XT can also test five PowerPlay calibration references. Qualified Navi 48 and Navi 31 boards can test six independent voltage offsets with the optional AMDGPU patch. Higher core clocks are optional, and supported desktop Navi 23 boards can also test VRAM. Physical card qualification is pending. [Radeon tester instructions](docs/release-notes-0.9.0+amd.md)
 
 ## Install
 

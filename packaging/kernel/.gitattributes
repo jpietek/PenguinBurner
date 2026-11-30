@@ -1,0 +1,2 @@
+# Unified diff context lines carry a literal space before the source indentation.
+*.patch whitespace=-blank-at-eol,-space-before-tab

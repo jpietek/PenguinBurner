@@ -1,3 +1,4 @@
+mod amd_recovery;
 mod amd_rpc;
 mod api;
 mod argvspec;
@@ -102,6 +103,7 @@ fn run() -> i32 {
         .expect("spawn watchdog thread");
 
     // Blocks forever; the process exits via the signal thread.
+    amd_rpc::start_recovery();
     server::serve(listener, sup);
     0
 }

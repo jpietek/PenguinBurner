@@ -1,0 +1,424 @@
+diff --git a/Documentation/gpu/amdgpu/thermal.rst b/Documentation/gpu/amdgpu/thermal.rst
+index 1768a10..40560c4 100644
+--- a/Documentation/gpu/amdgpu/thermal.rst
++++ b/Documentation/gpu/amdgpu/thermal.rst
+@@ -37,6 +37,31 @@ pp_od_clk_voltage
+ .. kernel-doc:: drivers/gpu/drm/amd/pm/amdgpu_pm.c
+    :doc: pp_od_clk_voltage
+ 
++pp_od_vddgfx_boundaries
++-----------------------
++
++On supported physical Navi 31 and Navi 48 devices with OverDrive enabled,
++this file exposes six signed voltage offsets delimiting five firmware curve
++regions. Each line contains four decimal integers separated by spaces. They
++are the boundary index (0 through 5), the current offset downloaded from the
++SMU, and the board's minimum and maximum offsets for that index, all in mV.
++The offsets describe the programmed curve. The interface supplies neither
++frequency coordinates nor measurements of rail voltage.
++
++The owner may write twelve space-separated decimal integers in one system call.
++The first six are the expected current offsets. The next six are their desired
++replacements in the same order. The driver validates the entire request,
++uploads it through OverDrive and checks a fresh SMU download before returning
++success. No separate commit is required. To restore a previous curve, use the
++same operation with the saved six offsets as the desired values.
++
++A stale expectation returns EAGAIN. A pending manual OverDrive edit returns
++EBUSY. An out-of-range target returns ERANGE. If a transfer or verification
++fails, read the six offsets again to determine the firmware state. The file
++is exposed only when the SMU reports six current values within six writable
++ranges. An ordinary scalar voltage-offset commit continues to set all six
++boundaries together.
++
+ pp_dpm_*
+ --------
+ 
+diff --git a/drivers/gpu/drm/amd/include/kgd_pp_interface.h b/drivers/gpu/drm/amd/include/kgd_pp_interface.h
+index 7db44fa..dd8e52f 100644
+--- a/drivers/gpu/drm/amd/include/kgd_pp_interface.h
++++ b/drivers/gpu/drm/amd/include/kgd_pp_interface.h
+@@ -224,6 +224,8 @@ enum {
+ 	PP_GROUP_MAX
+ };
+ 
++#define PP_OD_VDDGFX_BOUNDARY_COUNT 6
++
+ enum PP_OD_DPM_TABLE_COMMAND {
+ 	PP_OD_EDIT_SCLK_VDDC_TABLE,
+ 	PP_OD_EDIT_MCLK_VDDC_TABLE,
+@@ -240,6 +242,8 @@ enum PP_OD_DPM_TABLE_COMMAND {
+ 	PP_OD_EDIT_FAN_MINIMUM_PWM,
+ 	PP_OD_EDIT_FAN_ZERO_RPM_ENABLE,
+ 	PP_OD_EDIT_FAN_ZERO_RPM_STOP_TEMP,
++	PP_OD_GET_VDDGFX_BOUNDARIES,
++	PP_OD_SET_VDDGFX_BOUNDARIES,
+ };
+ 
+ struct pp_states_info {
+diff --git a/drivers/gpu/drm/amd/pm/amdgpu_pm.c b/drivers/gpu/drm/amd/pm/amdgpu_pm.c
+index 9780afb..490c3ba 100644
+--- a/drivers/gpu/drm/amd/pm/amdgpu_pm.c
++++ b/drivers/gpu/drm/amd/pm/amdgpu_pm.c
+@@ -900,6 +900,63 @@ static ssize_t amdgpu_get_pp_od_clk_voltage(struct device *dev,
+ 	return size;
+ }
+ 
++static ssize_t amdgpu_get_pp_od_vddgfx_boundaries(struct device *dev,
++						  struct device_attribute *attr, char *buf)
++{
++	struct amdgpu_device *adev = drm_to_adev(dev_get_drvdata(dev));
++	long rows[3 * PP_OD_VDDGFX_BOUNDARY_COUNT];
++	int ret, size = 0, i;
++
++	ret = amdgpu_pm_get_access_if_active(adev);
++	if (ret)
++		return ret;
++	ret = amdgpu_dpm_odn_edit_dpm_table(adev, PP_OD_GET_VDDGFX_BOUNDARIES,
++					    rows, ARRAY_SIZE(rows));
++	amdgpu_pm_put_access(adev);
++	if (ret != PP_OD_VDDGFX_BOUNDARY_COUNT)
++		return ret < 0 ? ret : -EOPNOTSUPP;
++
++	for (i = 0; i < PP_OD_VDDGFX_BOUNDARY_COUNT; i++)
++		size += sysfs_emit_at(buf, size, "%d %ld %ld %ld\n", i, rows[3 * i],
++				      rows[3 * i + 1], rows[3 * i + 2]);
++	return size;
++}
++
++static ssize_t amdgpu_set_pp_od_vddgfx_boundaries(struct device *dev,
++						  struct device_attribute *attr,
++						  const char *buf, size_t count)
++{
++	struct amdgpu_device *adev = drm_to_adev(dev_get_drvdata(dev));
++	long values[2 * PP_OD_VDDGFX_BOUNDARY_COUNT];
++	char text[128], *cursor = text, *field;
++	unsigned int n = 0;
++	int ret;
++
++	if (!count || count >= sizeof(text) || memchr(buf, '\0', count))
++		return -EINVAL;
++	memcpy(text, buf, count);
++	text[count] = '\0';
++	while ((field = strsep(&cursor, " \t\n\r")) != NULL) {
++		if (!*field)
++			continue;
++		if (n == ARRAY_SIZE(values) || kstrtol(field, 10, &values[n]))
++			return -EINVAL;
++		n++;
++	}
++	if (n != ARRAY_SIZE(values))
++		return -EINVAL;
++
++	ret = amdgpu_pm_get_access(adev);
++	if (ret < 0)
++		return ret;
++	ret = amdgpu_dpm_odn_edit_dpm_table(adev, PP_OD_SET_VDDGFX_BOUNDARIES,
++					    values, n);
++	amdgpu_pm_put_access(adev);
++	if (ret != PP_OD_VDDGFX_BOUNDARY_COUNT)
++		return ret < 0 ? ret : -EOPNOTSUPP;
++	return count;
++}
++
+ /**
+  * DOC: pp_features
+  *
+@@ -1959,6 +2016,27 @@ static int pp_od_clk_voltage_attr_update(struct amdgpu_device *adev, struct amdg
+ 	return 0;
+ }
+ 
++static int pp_od_boundaries_attr_update(struct amdgpu_device *adev,
++					struct amdgpu_device_attr *attr, u32 mask,
++					enum amdgpu_device_attr_states *states)
++{
++	long rows[3 * PP_OD_VDDGFX_BOUNDARY_COUNT];
++	u32 mp1 = amdgpu_ip_version(adev, MP1_HWIP, 0);
++
++	*states = ATTR_STATE_UNSUPPORTED;
++	if (!(attr->flags & mask) || amdgpu_sriov_vf(adev) ||
++	    !((adev->pdev->device == 0x744c && mp1 == IP_VERSION(13, 0, 0)) ||
++	      (adev->pdev->device == 0x7550 &&
++	       (mp1 == IP_VERSION(14, 0, 2) || mp1 == IP_VERSION(14, 0, 3)))) ||
++	    !amdgpu_dpm_is_overdrive_enabled(adev))
++		return 0;
++
++	if (amdgpu_dpm_odn_edit_dpm_table(adev, PP_OD_GET_VDDGFX_BOUNDARIES,
++					  rows, ARRAY_SIZE(rows)) == PP_OD_VDDGFX_BOUNDARY_COUNT)
++		*states = ATTR_STATE_SUPPORTED;
++	return 0;
++}
++
+ static int pp_dpm_dcefclk_attr_update(struct amdgpu_device *adev, struct amdgpu_device_attr *attr,
+ 				      uint32_t mask, enum amdgpu_device_attr_states *states)
+ {
+@@ -2634,6 +2712,8 @@ static struct amdgpu_device_attr amdgpu_device_attrs[] = {
+ 	AMDGPU_DEVICE_ATTR_RW(pp_power_profile_mode,			ATTR_FLAG_BASIC|ATTR_FLAG_ONEVF),
+ 	AMDGPU_DEVICE_ATTR_RW(pp_od_clk_voltage,			ATTR_FLAG_BASIC,
+ 			      .attr_update = pp_od_clk_voltage_attr_update),
++	AMDGPU_DEVICE_ATTR_RW(pp_od_vddgfx_boundaries, ATTR_FLAG_BASIC,
++			      .attr_update = pp_od_boundaries_attr_update),
+ 	AMDGPU_DEVICE_ATTR_RO(gpu_busy_percent,				ATTR_FLAG_BASIC|ATTR_FLAG_ONEVF),
+ 	AMDGPU_DEVICE_ATTR_RO(mem_busy_percent,				ATTR_FLAG_BASIC|ATTR_FLAG_ONEVF),
+ 	AMDGPU_DEVICE_ATTR_RO(vcn_busy_percent,				ATTR_FLAG_BASIC|ATTR_FLAG_ONEVF),
+diff --git a/drivers/gpu/drm/amd/pm/inc/amdgpu_pm.h b/drivers/gpu/drm/amd/pm/inc/amdgpu_pm.h
+index c12ced3..2fcef34 100644
+--- a/drivers/gpu/drm/amd/pm/inc/amdgpu_pm.h
++++ b/drivers/gpu/drm/amd/pm/inc/amdgpu_pm.h
+@@ -65,6 +65,7 @@ enum amdgpu_device_attr_id {
+ 	device_attr_id__pp_mclk_od,
+ 	device_attr_id__pp_power_profile_mode,
+ 	device_attr_id__pp_od_clk_voltage,
++	device_attr_id__pp_od_vddgfx_boundaries,
+ 	device_attr_id__gpu_busy_percent,
+ 	device_attr_id__mem_busy_percent,
+ 	device_attr_id__vcn_busy_percent,
+diff --git a/drivers/gpu/drm/amd/pm/swsmu/smu13/smu_v13_0_0_ppt.c b/drivers/gpu/drm/amd/pm/swsmu/smu13/smu_v13_0_0_ppt.c
+index e80087e..71ded0e 100644
+--- a/drivers/gpu/drm/amd/pm/swsmu/smu13/smu_v13_0_0_ppt.c
++++ b/drivers/gpu/drm/amd/pm/swsmu/smu13/smu_v13_0_0_ppt.c
+@@ -1637,6 +1637,13 @@ static int smu_v13_0_0_od_restore_table_single(struct smu_context *smu, long inp
+ 	return 0;
+ }
+ 
++static int smu_v13_0_0_transfer_boundaries(struct smu_context *smu, void *table, bool upload)
++{
++	if (upload)
++		return smu_v13_0_0_upload_overdrive_table(smu, table);
++	return smu_v13_0_0_get_overdrive_table(smu, table);
++}
++
+ static int smu_v13_0_0_od_edit_dpm_table(struct smu_context *smu,
+ 					 enum PP_OD_DPM_TABLE_COMMAND type,
+ 					 long input[],
+@@ -1659,6 +1666,38 @@ static int smu_v13_0_0_od_edit_dpm_table(struct smu_context *smu,
+ 	int i, ret = 0;
+ 
+ 	switch (type) {
++	case PP_OD_GET_VDDGFX_BOUNDARIES:
++	case PP_OD_SET_VDDGFX_BOUNDARIES: {
++		PPTable_t *ppt = table_context->driver_pptable;
++		const OverDriveLimits_t *lower, *upper;
++		struct smu_od_boundaries bounds = {
++			.table = &upload_table,
++			.live = upload_table.OverDriveTable.VoltageOffsetPerZoneBoundary,
++			.feature_mask = &upload_table.OverDriveTable.FeatureCtrlMask,
++			.curve_bit = BIT(PP_OD_FEATURE_GFX_VF_CURVE_BIT),
++			.ppt_bit = BIT(PP_OD_FEATURE_PPT_BIT),
++			.transfer = smu_v13_0_0_transfer_boundaries,
++		};
++
++		static_assert(ARRAY_SIZE(od->VoltageOffsetPerZoneBoundary) ==
++			      PP_OD_VDDGFX_BOUNDARY_COUNT);
++		if (!smu->od_enabled || !ppt || !od_table || !user_od_table || !boot_od_table ||
++		    !smu_v13_0_0_is_od_feature_supported(smu, PP_OD_FEATURE_GFX_VF_CURVE_BIT))
++			return -EOPNOTSUPP;
++
++		lower = &ppt->SkuTable.OverDriveLimitsMin;
++		upper = &ppt->SkuTable.OverDriveLimitsBasicMax;
++		for (i = 0; i < PP_OD_VDDGFX_BOUNDARY_COUNT; i++) {
++			bounds.min[i] = lower->VoltageOffsetPerZoneBoundary;
++			bounds.max[i] = upper->VoltageOffsetPerZoneBoundary;
++		}
++		bounds.staged = od->VoltageOffsetPerZoneBoundary;
++		bounds.saved = user_od_table->OverDriveTable.VoltageOffsetPerZoneBoundary;
++		bounds.boot = boot->VoltageOffsetPerZoneBoundary;
++		bounds.pending = od->FeatureCtrlMask ||
++			memcmp(od, &user_od_table->OverDriveTable, sizeof(*od));
++		return smu_cmn_od_boundaries(smu, &bounds, type, input, size);
++	}
+ 	case PP_OD_EDIT_SCLK_VDDC_TABLE:
+ 		if (!smu_v13_0_0_is_od_feature_supported(smu, PP_OD_FEATURE_GFXCLK_BIT)) {
+ 			dev_warn(adev->dev, "GFXCLK_LIMITS setting not supported!\n");
+@@ -2006,7 +2045,6 @@ static int smu_v13_0_0_od_edit_dpm_table(struct smu_context *smu,
+ 			}
+ 
+ 			table_context->user_od_feature_mask = next_mask;
+-			od_table->OverDriveTable.FeatureCtrlMask = 0;
+ 			memcpy((u8 *)user_od_table + offset_of_voltageoffset,
+ 			       (u8 *)od_table + offset_of_voltageoffset,
+ 			       sizeof(OverDriveTableExternal_t) - offset_of_voltageoffset);
+@@ -2015,6 +2053,8 @@ static int smu_v13_0_0_od_edit_dpm_table(struct smu_context *smu,
+ 			smu->user_dpm_profile.user_od =
+ 				!!(next_mask & ~BIT(PP_OD_FEATURE_PPT_BIT));
+ 		}
++		/* A successful no-change commit also consumes the staged edit. */
++		od_table->OverDriveTable.FeatureCtrlMask = 0;
+ 		break;
+ 
+ 	default:
+diff --git a/drivers/gpu/drm/amd/pm/swsmu/smu14/smu_v14_0_2_ppt.c b/drivers/gpu/drm/amd/pm/swsmu/smu14/smu_v14_0_2_ppt.c
+index 6a12d6f..d1b8b71 100644
+--- a/drivers/gpu/drm/amd/pm/swsmu/smu14/smu_v14_0_2_ppt.c
++++ b/drivers/gpu/drm/amd/pm/swsmu/smu14/smu_v14_0_2_ppt.c
+@@ -2628,6 +2628,13 @@ static int smu_v14_0_2_od_restore_table_single(struct smu_context *smu, long inp
+ 	return 0;
+ }
+ 
++static int smu_v14_0_2_transfer_boundaries(struct smu_context *smu, void *table, bool upload)
++{
++	if (upload)
++		return smu_v14_0_2_upload_overdrive_table(smu, table);
++	return smu_v14_0_2_get_overdrive_table(smu, table);
++}
++
+ static int smu_v14_0_2_od_edit_dpm_table(struct smu_context *smu,
+ 					 enum PP_OD_DPM_TABLE_COMMAND type,
+ 					 long input[],
+@@ -2650,6 +2657,38 @@ static int smu_v14_0_2_od_edit_dpm_table(struct smu_context *smu,
+ 	int i, ret = 0;
+ 
+ 	switch (type) {
++	case PP_OD_GET_VDDGFX_BOUNDARIES:
++	case PP_OD_SET_VDDGFX_BOUNDARIES: {
++		PPTable_t *ppt = table_context->driver_pptable;
++		const OverDriveLimits_t *lower, *upper;
++		struct smu_od_boundaries bounds = {
++			.table = &upload_table,
++			.live = upload_table.OverDriveTable.VoltageOffsetPerZoneBoundary,
++			.feature_mask = &upload_table.OverDriveTable.FeatureCtrlMask,
++			.curve_bit = BIT(PP_OD_FEATURE_GFX_VF_CURVE_BIT),
++			.ppt_bit = BIT(PP_OD_FEATURE_PPT_BIT),
++			.transfer = smu_v14_0_2_transfer_boundaries,
++		};
++
++		static_assert(ARRAY_SIZE(od->VoltageOffsetPerZoneBoundary) ==
++			      PP_OD_VDDGFX_BOUNDARY_COUNT);
++		if (!smu->od_enabled || !ppt || !od_table || !user_od_table || !boot_od_table ||
++		    !smu_v14_0_2_is_od_feature_supported(smu, PP_OD_FEATURE_GFX_VF_CURVE_BIT))
++			return -EOPNOTSUPP;
++
++		lower = &ppt->SkuTable.OverDriveLimitsBasicMin;
++		upper = &ppt->SkuTable.OverDriveLimitsBasicMax;
++		for (i = 0; i < PP_OD_VDDGFX_BOUNDARY_COUNT; i++) {
++			bounds.min[i] = lower->VoltageOffsetPerZoneBoundary[i];
++			bounds.max[i] = upper->VoltageOffsetPerZoneBoundary[i];
++		}
++		bounds.staged = od->VoltageOffsetPerZoneBoundary;
++		bounds.saved = user_od_table->OverDriveTable.VoltageOffsetPerZoneBoundary;
++		bounds.boot = boot->VoltageOffsetPerZoneBoundary;
++		bounds.pending = od->FeatureCtrlMask ||
++			memcmp(od, &user_od_table->OverDriveTable, sizeof(*od));
++		return smu_cmn_od_boundaries(smu, &bounds, type, input, size);
++	}
+ 	case PP_OD_EDIT_SCLK_VDDC_TABLE:
+ 		if (!smu_v14_0_2_is_od_feature_supported(smu, PP_OD_FEATURE_GFXCLK_BIT)) {
+ 			dev_warn(adev->dev, "GFXCLK_LIMITS setting not supported!\n");
+@@ -2966,7 +3005,6 @@ static int smu_v14_0_2_od_edit_dpm_table(struct smu_context *smu,
+ 			}
+ 
+ 			table_context->user_od_feature_mask = next_mask;
+-			od_table->OverDriveTable.FeatureCtrlMask = 0;
+ 			memcpy((u8 *)user_od_table + offset_of_voltageoffset,
+ 			       (u8 *)od_table + offset_of_voltageoffset,
+ 			       sizeof(OverDriveTableExternal_t) - offset_of_voltageoffset);
+@@ -2975,6 +3013,8 @@ static int smu_v14_0_2_od_edit_dpm_table(struct smu_context *smu,
+ 			smu->user_dpm_profile.user_od =
+ 				!!(next_mask & ~BIT(PP_OD_FEATURE_PPT_BIT));
+ 		}
++		/* A successful no-change commit also consumes the staged edit. */
++		od_table->OverDriveTable.FeatureCtrlMask = 0;
+ 		break;
+ 
+ 	default:
+diff --git a/drivers/gpu/drm/amd/pm/swsmu/smu_cmn.c b/drivers/gpu/drm/amd/pm/swsmu/smu_cmn.c
+index ff59bf1..bd6912a 100644
+--- a/drivers/gpu/drm/amd/pm/swsmu/smu_cmn.c
++++ b/drivers/gpu/drm/amd/pm/swsmu/smu_cmn.c
+@@ -1710,3 +1710,67 @@ int smu_cmn_get_pptable_from_firmware(struct smu_context *smu, void **table,
+ 		return -EINVAL;
+ 	}
+ }
++
++/* The caller holds adev->pm.mutex across the entire transaction. */
++int smu_cmn_od_boundaries(struct smu_context *smu, struct smu_od_boundaries *od,
++			  enum PP_OD_DPM_TABLE_COMMAND command, long *values, u32 size)
++{
++	const int count = PP_OD_VDDGFX_BOUNDARY_COUNT;
++	s16 target[PP_OD_VDDGFX_BOUNDARY_COUNT];
++	bool write = command == PP_OD_SET_VDDGFX_BOUNDARIES;
++	u32 mask = smu->smu_table.user_od_feature_mask;
++	int i, ret;
++
++	if (size != (write ? 2 : 3) * count)
++		return -EINVAL;
++	if (write && od->pending)
++		return -EBUSY;
++
++	ret = od->transfer(smu, od->table, false);
++	if (ret)
++		return ret;
++
++	for (i = 0; i < count; i++) {
++		if (od->min[i] >= od->max[i] || od->live[i] < od->min[i] ||
++		    od->live[i] > od->max[i])
++			return -EOPNOTSUPP;
++		if (write) {
++			if (values[i] != od->live[i])
++				return -EAGAIN;
++			if (values[count + i] < od->min[i] || values[count + i] > od->max[i])
++				return -ERANGE;
++			target[i] = values[count + i];
++		} else {
++			values[3 * i] = od->live[i];
++			values[3 * i + 1] = od->min[i];
++			values[3 * i + 2] = od->max[i];
++		}
++	}
++	if (!write)
++		return count;
++
++	if (memcmp(target, od->boot, sizeof(target)))
++		mask |= od->curve_bit;
++	else
++		mask &= ~od->curve_bit;
++
++	if (memcmp(od->live, target, sizeof(target))) {
++		memcpy(od->live, target, sizeof(target));
++		*od->feature_mask = mask;
++		ret = od->transfer(smu, od->table, true);
++		if (ret)
++			return ret;
++		ret = od->transfer(smu, od->table, false);
++		if (ret)
++			return ret;
++	}
++	if (memcmp(od->live, target, sizeof(target)))
++		return -EIO;
++
++	/* Keep regular OverDrive commits and suspend/resume on the verified curve. */
++	memcpy(od->staged, target, sizeof(target));
++	memcpy(od->saved, target, sizeof(target));
++	smu->smu_table.user_od_feature_mask = mask;
++	smu->user_dpm_profile.user_od = !!(mask & ~od->ppt_bit);
++	return count;
++}
+diff --git a/drivers/gpu/drm/amd/pm/swsmu/smu_cmn.h b/drivers/gpu/drm/amd/pm/swsmu/smu_cmn.h
+index 6d7f47c..7fa763d 100644
+--- a/drivers/gpu/drm/amd/pm/swsmu/smu_cmn.h
++++ b/drivers/gpu/drm/amd/pm/swsmu/smu_cmn.h
+@@ -25,6 +25,24 @@
+ 
+ #include "amdgpu_smu.h"
+ 
++struct smu_od_boundaries {
++	void *table;
++	s16 *live;
++	u32 *feature_mask;
++	s16 *staged;
++	s16 *saved;
++	const s16 *boot;
++	s16 min[PP_OD_VDDGFX_BOUNDARY_COUNT];
++	s16 max[PP_OD_VDDGFX_BOUNDARY_COUNT];
++	u32 curve_bit;
++	u32 ppt_bit;
++	bool pending;
++	int (*transfer)(struct smu_context *smu, void *table, bool upload);
++};
++
++int smu_cmn_od_boundaries(struct smu_context *smu, struct smu_od_boundaries *od,
++			  enum PP_OD_DPM_TABLE_COMMAND command, long *values, u32 size);
++
+ extern const struct smu_msg_ops smu_msg_v1_ops;
+ 
+ int smu_msg_wait_response(struct smu_msg_ctl *ctl, u32 timeout_us);

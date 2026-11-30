@@ -8,6 +8,7 @@ import re
 import sys
 import tempfile
 import threading
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
@@ -53,6 +54,7 @@ class _RegionSample(NamedTuple):
     clock_mhz: float
     power_w: float
     temperature_c: float
+    power_cap_w: float | None = None
 
 
 def _region_sample(
@@ -64,12 +66,22 @@ def _region_sample(
 
     mv = read("in0_input")
     mhz = read("freq1_input", 1_000_000)
-    watts = read("power1_average", 1_000_000)
+    power_source = "power1_average"
+    watts = read(power_source, 1_000_000)
     if watts is None:
-        watts = read("power1_input", 1_000_000)
+        power_source = "power1_input"
+        watts = read(power_source, 1_000_000)
     temp = read("temp1_input", 1000)
     load = _number(device / "gpu_busy_percent")
     fields = f"voltage_mv={mv} clock_mhz={mhz} power_w={watts} temperature_c={temp} load_pct={load}"
+    if watts is not None:
+        fields += f" power_source={power_source}"
+    cap = read("power1_cap", 1_000_000)
+    if cap is not None and cap > 0:
+        fields += f" power_cap_w={cap:g}"
+    fan = read("fan1_input")
+    if fan is not None:
+        fields += f" fan_rpm={fan:g}"
     # Reject missing channels, idle zeroes and impossible unit/sentinel values on a desktop Radeon.
     if (
         mv is None
@@ -82,14 +94,14 @@ def _region_sample(
         or not -40 <= temp <= 150
     ):
         return None, fields
-    return _RegionSample(mv, mhz, watts, temp), fields
+    return _RegionSample(mv, mhz, watts, temp, cap), fields
 
 
 class RadeonRegionMeter:
     """One read per measured render heartbeat, coalescing requests if sysfs stalls."""
 
-    def __init__(self, references: tuple[float, ...], log: Callable[[str], None]):
-        if (
+    def __init__(self, references: tuple[float, ...] | None, log: Callable[[str], None]):
+        if references is not None and (
             len(references) != 5
             or any(not math.isfinite(v) or v <= 0 for v in references)
             or any(a >= b for a, b in pairwise(references))
@@ -97,7 +109,7 @@ class RadeonRegionMeter:
             raise ValueError(
                 "Five increasing voltage references are required for a Radeon region scan."
             )
-        self.references = references
+        self.references = references or ()
         self.log = log
         self._changed = threading.Condition()
         self._pending: tuple[float, float] | None = None
@@ -155,11 +167,12 @@ class RadeonRegionMeter:
                 with self._changed:
                     if self._closed:
                         return
-                    if sample is not None and fresh and phase == self._phase_id:
+                    in_phase = phase == self._phase_id
+                    if sample is not None and fresh and in_phase:
                         self._unconfirmed = elapsed, sample
                 self.log(
                     f"Measured telemetry {bdf} at {timestamp} render_s={elapsed:.3f} {fields} "
-                    f"paired={sample is not None and fresh}"
+                    f"paired={sample is not None and fresh and in_phase}"
                 )
         finally:
             # This thread owns the descriptor even if a blocked sysfs read outlives close().
@@ -173,7 +186,7 @@ class RadeonRegionMeter:
             or measured_seconds < 5
         ):
             raise RuntimeError(
-                "Five-zone requires positive measured FPS and at least five seconds of rendering."
+                "Radeon calibration requires positive measured FPS and at least five seconds of rendering."
             )
         with self._changed:
             # Bucket by render seconds so a burst cannot replace missing time after a stall.
@@ -184,10 +197,34 @@ class RadeonRegionMeter:
             }
         if len(bins) < math.ceil(measured_seconds * 0.8):
             raise RuntimeError(
-                f"Five-zone telemetry covered {len(bins)} of {measured_seconds:.1f} render seconds; "
+                f"Radeon telemetry covered {len(bins)} of {measured_seconds:.1f} render seconds; "
                 "80% require paired Radeon voltage, clock, power and temperature."
             )
         rows = list(bins.values())
+        avg_clock = fmean(row.clock_mhz for row in rows)
+        report = {
+            "avg_fps": fps,
+            "avg_power_w": fmean(row.power_w for row in rows),
+            "avg_voltage_mv": fmean(row.voltage_mv for row in rows),
+            "temperature_c": fmean(row.temperature_c for row in rows),
+            "sample_count": len(rows),
+            "measured_s": measured_seconds,
+        }
+        if not self.references:
+            cap = rows[0].power_cap_w
+            if cap is not None and cap > 0 and all(row.power_cap_w == cap for row in rows):
+                report["power_cap_w"] = cap
+                report["cap_residency_fraction"] = fmean(
+                    0.97 * cap <= row.power_w <= 1.03 * cap for row in rows
+                )
+            # The kernel supplies six voltage offsets without their clock coordinates.
+            # Report actual render seconds by frequency so different operating points can be compared.
+            residency = Counter(100 * int(row.clock_mhz // 100) for row in rows)
+            return {
+                **report,
+                "avg_clock_mhz": avg_clock,
+                "clock_residency_100mhz_bins_s": dict(sorted(residency.items())),
+            }
         groups: list[list[_RegionSample]] = [[] for _ in self.references]
         for row in rows:
             region = min(
@@ -196,12 +233,8 @@ class RadeonRegionMeter:
             )
             groups[region].append(row)
         return {
-            "avg_fps": fps,
-            "avg_power_w": fmean(row.power_w for row in rows),
-            "avg_core_clock_mhz": fmean(row.clock_mhz for row in rows),
-            "temperature_c": fmean(row.temperature_c for row in rows),
-            "sample_count": len(rows),
-            "measured_s": measured_seconds,
+            **report,
+            "avg_core_clock_mhz": avg_clock,
             "regions": [
                 {
                     "reference_mv": ref,
@@ -223,7 +256,7 @@ class RadeonRegionMeter:
 
 @contextmanager
 def radeon_region_meter(
-    pci: str, references_mv: tuple[float, ...], *, log: Callable[[str], None]
+    pci: str, references_mv: tuple[float, ...] | None, *, log: Callable[[str], None]
 ) -> Iterator[RadeonRegionMeter]:
     bdf = normalize_pci_bdf(pci)
     meter = RadeonRegionMeter(references_mv, log)

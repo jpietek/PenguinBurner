@@ -9,6 +9,8 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TypeGuard
 
+from auto_uv.amd_boundary_scan import describe_boundary_scan
+from auto_uv.amd_sweep import clock_rungs
 from auto_uv.scan_mode.efficiency_fps_per_w_policy import EfficiencyPolicyRules
 from common.atomic_write import atomic_write_json
 
@@ -19,6 +21,9 @@ _METRICS = {"efficiency": "fps_per_w", "performance": "avg_fps"}
 _STOCK = (0, 0, 0, 0, 0)
 _STEP_Q2 = 25  # Table units are quarter-mV.
 _MIN_SAMPLES = 3
+# SMU11 reports SVI2 VDDGFX in 6.25 mV VID increments, truncated to integer mV.
+_MIN_VDDGFX_DROP_MV = 6
+_MAX_MATCHED_CLOCK_DELTA = 0.01
 
 
 def _references(values: object) -> tuple[int, ...]:
@@ -116,6 +121,26 @@ def _require_measurement(row: dict, references: tuple[int, ...], seconds: int) -
         raise RuntimeError("No reference region has three paired telemetry samples")
 
 
+def _measure_trial(
+    measure: Callable[[int], dict], original: tuple[int, ...], seconds: int
+) -> dict:
+    row = measure(seconds)
+    if not isinstance(row, dict):
+        raise TypeError("Missing workload results")
+    if row.get("opencl_passed") is False or (
+        row.get("opencl_passed") is True and row.get("q2rtx_passed") is False
+    ):
+        return {**row, "outcome": "workload failed"}
+    if row.get("opencl_passed") is not True or row.get("q2rtx_passed") is not True:
+        raise RuntimeError("Missing explicit OpenCL and Q2RTX passes")
+    _require_measurement(row, original, seconds)
+    return {
+        **row,
+        "fps_per_w": row["avg_fps"] / row["avg_power_w"],
+        "outcome": "passed",
+    }
+
+
 def _drift(before: dict, after: dict) -> None:
     for key in ("avg_fps", "avg_power_w"):
         if abs(after[key] / before[key] - 1) > 0.03:
@@ -141,15 +166,22 @@ def _rejection(row: dict, stock: dict, objective: str) -> str | None:
         reference = baseline["reference_mv"]
         if step and not covered:
             return f"{reference:g} mV region needs three paired samples, got {initial} stock and {count} trial"
-        if (
-            objective == "efficiency"
-            and covered
-            and candidate["avg_clock_mhz"] < baseline["avg_clock_mhz"] * 0.98
-        ):
-            return (
-                f"{reference:g} mV region clock fell over 2%, "
-                f"{baseline['avg_clock_mhz']:.1f} to {candidate['avg_clock_mhz']:.1f} MHz"
-            )
+        if objective == "efficiency" and covered:
+            before, after = baseline["avg_clock_mhz"], candidate["avg_clock_mhz"]
+            if step:
+                if abs(after - before) > before * _MAX_MATCHED_CLOCK_DELTA:
+                    return f"{reference:g} mV region mean clocks differ by over 1% ({before:.1f} to {after:.1f} MHz)"
+                base_mv, trial_mv = (
+                    baseline["avg_voltage_mv"],
+                    candidate["avg_voltage_mv"],
+                )
+                if base_mv - trial_mv < _MIN_VDDGFX_DROP_MV:
+                    return (
+                        f"{reference:g} mV region mean VDDGFX {base_mv:.2f} to {trial_mv:.2f} mV "
+                        f"at {before:.1f} and {after:.1f} MHz needs a {_MIN_VDDGFX_DROP_MV} mV decrease"
+                    )
+            elif after < before * 0.98:
+                return f"{reference:g} mV region clock fell over 2%, {before:.1f} to {after:.1f} MHz"
     fps_ratio = row["avg_fps"] / stock["avg_fps"]
     if objective == "performance":
         if fps_ratio < 1.01:
@@ -169,9 +201,40 @@ def describe_reference_scan() -> str:
         "Each change temporarily uploads the board’s power table and reinitializes GPU power management. "
         "OpenCL and Q2RTX run for 60 s each per probe and 120 s each for full confirmation "
         "(about 14–82 minutes of workloads, plus startup and restoration). "
-        "Confirm promising combinations, rank Efficiency by FPS/W and Performance by FPS, "
+        "The report compares the measured GPU rail response at both reference inputs. "
+        "Efficiency needs at least 6 mV lower measured mean VDDGFX in each changed region "
+        "at mean clocks within 1% of stock. Confirm combinations, rank Efficiency by FPS/W and Performance by FPS, "
         "and restore the starting table between trials and on exit."
     )
+
+
+def calibration_clock_range(card: dict, profile: str) -> tuple[int, int] | None:
+    if profile == "six-zone":
+        start, end = card.get("boundary_core_mhz"), card.get("boundary_core_max_mhz")
+    elif card.get("can_test_reference_clocks"):
+        start, end = card.get("sclk_max_mhz"), card.get("sclk_limit_max_mhz")
+    else:
+        return None
+    if type(start) is int and type(end) is int and start < end:
+        return start, end
+    return None
+
+
+def calibration_plan(profile: str, card: dict, clock_target: int | None = None) -> str:
+    if profile == "six-zone":
+        data = card["voltage_boundaries"]
+        plan = describe_boundary_scan(
+            tuple(x["offset_mv"] for x in data),
+            tuple((x["min_mv"], x["max_mv"]) for x in data),
+        )
+    else:
+        plan = describe_reference_scan()
+    if clock_target is not None:
+        plan += (
+            f" Then test higher core settings through {clock_target} MHz in 25 MHz steps on the verified Efficiency curve. "
+            "Each finalist must pass OpenCL and outperform the same curve at the starting clock in Q2RTX."
+        )
+    return plan
 
 
 def _profile(row: dict, stock: dict) -> dict:
@@ -202,6 +265,65 @@ def _profile(row: dict, stock: dict) -> dict:
         "voltage_regions": comparisons,
         "stock_fallback": row["steps_down"] == _STOCK,
     }
+
+
+def _dose_response(stock: dict, rows: list[dict]) -> list[dict]:
+    """Describe isolated reference edits against the equal-duration stock probe."""
+    single = {
+        r["steps_down"]: r for r in rows if r["stage"] == "Single-reference probe"
+    }
+    responses = []
+    for i, control in enumerate(stock["regions"]):
+        observations = []
+        for depth in (1, 2):
+            steps = tuple(depth if n == i else 0 for n in range(5))
+            trial = single.get(steps, {})
+            region = trial["regions"][i] if trial.get("outcome") == "passed" else {}
+            count = region.get("sample_count", 0)
+            clock = region.get("avg_clock_mhz")
+            voltage = region.get("avg_voltage_mv")
+            covered = min(count, control["sample_count"]) >= _MIN_SAMPLES
+            matched = (
+                covered
+                and abs(clock - control["avg_clock_mhz"])
+                <= control["avg_clock_mhz"] * _MAX_MATCHED_CLOCK_DELTA
+            )
+            observations.append(
+                {
+                    "reference_input_change_mv": -depth * _STEP_Q2 / 4,
+                    "sample_count": count,
+                    "mean_clock_mhz": clock,
+                    "mean_vddgfx_mv": voltage,
+                    "matched_vddgfx_change_mv": voltage - control["avg_voltage_mv"]
+                    if matched
+                    else None,
+                }
+            )
+        first, second = observations
+        both = (
+            first["matched_vddgfx_change_mv"] is not None
+            and second["matched_vddgfx_change_mv"] is not None
+            and abs(second["mean_clock_mhz"] - first["mean_clock_mhz"])
+            <= first["mean_clock_mhz"] * _MAX_MATCHED_CLOCK_DELTA
+        )
+        responses.append(
+            {
+                "reference_index": i,
+                "original_reference_input_mv": control["reference_mv"],
+                "stock_sample_count": control["sample_count"],
+                "stock_mean_vddgfx_mv": control["avg_voltage_mv"],
+                "stock_mean_clock_mhz": control["avg_clock_mhz"],
+                "probes": observations,
+                "status": "both depths measured at matched clocks"
+                if both
+                else "insufficient matched coverage",
+                "second_step_vddgfx_change_mv": second["mean_vddgfx_mv"]
+                - first["mean_vddgfx_mv"]
+                if both
+                else None,
+            }
+        )
+    return responses
 
 
 def run_reference_scan(
@@ -252,26 +374,12 @@ def run_reference_scan(
         try:
             try:
                 set_steps(steps)
-                measurement = measure(seconds)
-                if not isinstance(measurement, dict):
-                    raise TypeError("Missing workload results")
-                if measurement.get("opencl_passed") is False or (
-                    measurement.get("opencl_passed") is True
-                    and measurement.get("q2rtx_passed") is False
-                ):
+                row = {**_measure_trial(measure, original, seconds), **row}
+                if row["outcome"] == "workload failed":
                     if steps != _STOCK:
                         journal.blocked.add(raw)
-                    row["outcome"] = "workload failed"
-                    log(f"Rejected {steps}: {measurement}")
+                    log(f"Rejected {steps}: {row}")
                 else:
-                    if (
-                        measurement.get("opencl_passed") is not True
-                        or measurement.get("q2rtx_passed") is not True
-                    ):
-                        raise RuntimeError("Missing explicit OpenCL and Q2RTX passes")
-                    _require_measurement(measurement, original, seconds)
-                    row = {**measurement, **row, "outcome": "passed"}
-                    row["fps_per_w"] = row["avg_fps"] / row["avg_power_w"]
                     log(
                         f"Passed {steps}: {row['avg_fps']:.2f} FPS, {row['avg_power_w']:.2f} W, "
                         f"{row['fps_per_w']:.3f} FPS/W, {row['temperature_c']:.1f} C, regions {row['regions']}"
@@ -391,4 +499,164 @@ def run_reference_scan(
         log(
             f"Selected {obj} {winner['steps_down']} at {winner[metric]:.3f} {metric} after full confirmation"
         )
-    return {"region_trials": rows, "measured_profiles": profiles}
+    response = _dose_response(short_stock, rows)
+    for region in response:
+        log(f"Measured reference dose response {region}")
+    return {
+        "region_trials": rows,
+        "measured_profiles": profiles,
+        "reference_dose_response": response,
+    }
+
+
+def run_reference_clock_scan(
+    original_q2: tuple[int, ...],
+    efficiency: dict,
+    *,
+    start_core_mhz: int,
+    target_core_mhz: int,
+    set_pair: Callable[[tuple[int, ...], int], None],
+    measure: Callable[[int], dict],
+    log: Callable[[str], None],
+    journal_path: Path,
+    final_seconds: int = 120,
+) -> dict:
+    """Benchmark absolute core ceilings on the verified Efficiency curve under its board lease."""
+    original = _references(original_q2)
+    if not all(
+        type(v) is int and v > 0
+        for v in (start_core_mhz, target_core_mhz, final_seconds)
+    ):
+        raise ValueError(
+            "Core ceilings and measurement duration must be positive integers"
+        )
+    clocks = clock_rungs(start_core_mhz, target_core_mhz)
+    raw_steps = efficiency.get("steps_down")
+    if (
+        efficiency.get("outcome") != "passed"
+        or efficiency.get("opencl_passed") is not True
+        or efficiency.get("q2rtx_passed") is not True
+        or not isinstance(efficiency.get("voltage_regions"), list)
+        or not isinstance(raw_steps, (list, tuple))
+        or len(raw_steps) != 5
+        or not all(type(s) is int and 0 <= s <= 2 for s in raw_steps)
+    ):
+        raise ValueError(
+            "Core scan requires a verified five-reference Efficiency result"
+        )
+    _require_measurement(efficiency, original, final_seconds)
+    steps = tuple(raw_steps)
+    raw = _references(
+        tuple(v - s * _STEP_Q2 for v, s in zip(original, steps, strict=True))
+    )
+    references_mv = [v / 4 for v in raw]
+    if efficiency.get("references_mv") != references_mv:
+        raise ValueError(
+            "Efficiency references differ from the selected board's starting table"
+        )
+    # Board identity is in the caller's filename. A different curve has different clock limits.
+    curve = "-".join(map(str, raw))
+    path = journal_path.with_name(f"{journal_path.stem}-core-{curve}.json")
+    try:
+        limit = json.loads(path.read_text(encoding="utf-8"))["first_unsafe_mhz"]
+        if limit is not None and (type(limit) is not int or limit <= 0):
+            raise ValueError("invalid clock bound")
+    except FileNotFoundError:
+        limit = None
+    except (ValueError, KeyError, TypeError) as exc:
+        raise RuntimeError(f"Invalid reference clock trial journal at {path}") from exc
+
+    def save_limit(mhz: int | None) -> None:
+        atomic_write_json(
+            path, {"first_unsafe_mhz": mhz}, durable=True, claim_ownership=False
+        )
+
+    rows = []
+
+    def trial(clock: int, stage: str) -> dict:
+        raised = clock != start_core_mhz
+        log(
+            f"{stage} at {clock} MHz on references {references_mv} mV, {final_seconds}s per workload"
+        )
+        # A crash, incomplete measurement or failed restore keeps this ceiling and higher ones blocked.
+        if raised:
+            save_limit(clock)
+        try:
+            try:
+                set_pair(steps, clock)
+                row = {
+                    **_measure_trial(measure, original, final_seconds),
+                    "stage": stage,
+                    "steps_down": steps,
+                    "references_mv": references_mv,
+                    "duration_s": final_seconds,
+                    "sclk_max_mhz": clock,
+                }
+            finally:
+                if raised or steps != _STOCK:
+                    set_pair(_STOCK, start_core_mhz)
+                    log(
+                        f"Restored original reference table and {start_core_mhz} MHz ceiling"
+                    )
+        except BaseException as exc:
+            log(
+                f"{stage} at {clock} MHz interrupted or unverified: {type(exc).__name__} {exc}"
+            )
+            raise
+        rows.append(row)
+        if row["outcome"] == "passed":
+            if raised:
+                save_limit(limit)
+            log(
+                f"Verified {clock} MHz: {row['avg_fps']:.2f} FPS, {row['avg_power_w']:.2f} W, "
+                f"{row['temperature_c']:.1f} C, regions {row['regions']}"
+            )
+        else:
+            log(f"Rejected {clock} MHz: {row}")
+            if not raised:
+                raise RuntimeError(
+                    "The fixed Efficiency curve failed workload validation at the starting clock"
+                )
+        return row
+
+    control = trial(start_core_mhz, "Fixed-curve clock control")
+    for clock in clocks:
+        if limit is not None and clock >= limit:
+            log(
+                f"Skipping {clock} MHz and above: {limit} MHz failed or was interrupted on this curve"
+            )
+            break
+        if trial(clock, "Full reference and core confirmation")["outcome"] != "passed":
+            break
+    selected = control
+    if len(rows) > 1:
+        closing = trial(start_core_mhz, "Closing fixed-curve clock control")
+        _drift(control, closing)
+        for row in rows[1:-1]:
+            if row["outcome"] != "passed":
+                continue
+            for baseline in (control, closing):
+                reason = _rejection(row, baseline, "performance")
+                if reason:
+                    row["performance_rejection"] = reason
+                    log(
+                        f"Rejected {row['sclk_max_mhz']} MHz against {baseline['stage']}: {reason}"
+                    )
+                    break
+            else:
+                if row["avg_fps"] > selected["avg_fps"]:
+                    selected = row
+    clock = selected["sclk_max_mhz"]
+    log(
+        f"Selected {clock} MHz on the fixed Efficiency curve: {selected['avg_fps']:.2f} FPS "
+        f"against {control['avg_fps']:.2f} FPS at {start_core_mhz} MHz"
+    )
+    return {
+        **_profile(selected, control),
+        "stock_fallback": steps == _STOCK and clock == start_core_mhz,
+        "clock_fallback": clock == start_core_mhz,
+        "initial_sclk_max_mhz": start_core_mhz,
+        "curve_control_fps": control["avg_fps"],
+        "region_comparison": "fixed Efficiency curve at the starting core ceiling",
+        "clock_trials": rows,
+    }

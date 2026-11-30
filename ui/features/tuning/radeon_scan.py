@@ -14,7 +14,7 @@ from PySide6 import QtCore as C
 from PySide6 import QtGui as G
 from PySide6 import QtWidgets as W
 
-from auto_uv.amd_region_scan import describe_reference_scan
+from auto_uv.amd_region_scan import calibration_clock_range, calibration_plan
 from auto_uv.amd_sweep import (
     FINAL_SECONDS,
     MARGIN_MV,
@@ -40,6 +40,8 @@ class CardScan:
     step: int
     profile: str = "efficiency"
     boost: int | None = None
+    curve_clock_enabled: bool = False
+    curve_boost: int | None = None
     vram_enabled: bool = False
     vram_boost: int | None = None
     notes: str = ""
@@ -50,6 +52,10 @@ class CardScan:
     @property
     def core_bound(self) -> int:
         return (self.boost or 0) if self.profile == "performance" else 0
+
+    @property
+    def calibration(self) -> bool:
+        return self.profile in ("five-zone", "six-zone")
 
     @property
     def vram_bound(self) -> int:
@@ -68,16 +74,24 @@ def _verified_result(result: dict, *, vram_requested: bool) -> str:
     offset = result.get("verified_offset_mv")
     mode = result.get("verification")
     profile = result.get("profile")
-    if profile == "five-zone" and mode == "both":
+    if profile in ("five-zone", "six-zone") and mode == "both":
         outcomes = []
         for key in ("efficiency", "performance"):
             row = (result.get("measured_profiles") or {}).get(key, {})
             if not all(isinstance(row.get(k), (int, float)) for k in ("avg_fps", "avg_power_w")):
                 return "Scan finished without both confirmed profiles."
-            refs = row.get("references_mv") or ()
-            if len(refs) != 5 or any(not isinstance(mv, (int, float)) for mv in refs):
-                return "Scan finished without confirmed references."
-            outcomes.append(f"{key.title()} {', '.join(f'{mv:g}' for mv in refs)} mV · "
+            six = profile == "six-zone"
+            refs = row.get("offsets_mv" if six else "references_mv") or ()
+            if len(refs) != (6 if six else 5) or any(not isinstance(mv, (int, float)) for mv in refs):
+                return "Scan finished without a confirmed curve."
+            clock = row.get("core_mhz" if six else "sclk_max_mhz")
+            setting = ""
+            if type(clock) is int:
+                if result.get("curve_core_key") == "sclk_offset_mhz":
+                    setting = f" · core offset {clock:+d} MHz"
+                else:
+                    setting = f" · core ceiling {clock} MHz"
+            outcomes.append(f"{key.title()} {', '.join(f'{mv:g}' for mv in refs)} mV{setting} · "
                             f"{row['avg_fps']:.1f} FPS at {row['avg_power_w']:.1f} W")
         return "\n".join(outcomes)
     if (
@@ -183,6 +197,13 @@ class RadeonScanDialog(W.QDialog):
         self.boost.setSuffix(" MHz")
         self.boost_label = W.QLabel("Max core ceiling increase")
         form.addRow(self.boost_label, self.boost)
+        self.test_curve_clock = W.QCheckBox("Test higher core clocks after calibration")
+        form.addRow(self.test_curve_clock)
+        self.curve_boost = W.QSpinBox()
+        self.curve_boost.setSuffix(" MHz")
+        self.curve_boost.setPrefix("+")
+        self.curve_boost.setSingleStep(25)
+        form.addRow("Max core increase", self.curve_boost)
         self.tune_vram = W.QCheckBox("Scan VRAM ceiling")
         form.addRow(self.tune_vram)
         self.vram_boost = W.QSpinBox()
@@ -206,6 +227,13 @@ class RadeonScanDialog(W.QDialog):
         self.plan.setTextFormat(C.Qt.TextFormat.PlainText)
         self.plan.setAccessibleName("Scan plan")
         layout.addWidget(self.plan)
+        self.plan_details = W.QToolButton()
+        self.plan_details.setText("Full scan plan")
+        self.plan_details.setCheckable(True)
+        self.plan_details.setToolButtonStyle(C.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.plan_details.toggled.connect(self.update_plan)
+        layout.addWidget(self.plan_details, 0, C.Qt.AlignmentFlag.AlignLeft)
+        self.full_plan = ""
         self.output = W.QPlainTextEdit()
         self.output.setReadOnly(True)
         self.output.setAccessibleName("Scan output")
@@ -218,6 +246,7 @@ class RadeonScanDialog(W.QDialog):
         self.notes.setPlaceholderText("Tester notes for the report")
         self.notes.setAccessibleName("Tester notes")
         layout.addWidget(self.notes)
+        layout.addStretch()
         buttons = W.QDialogButtonBox()
         action_role = W.QDialogButtonBox.ButtonRole.ActionRole
         self.copy_button = buttons.addButton("Copy report", action_role)
@@ -236,6 +265,8 @@ class RadeonScanDialog(W.QDialog):
         self.cards.currentIndexChanged.connect(self.show_card)
         self.profile.currentIndexChanged.connect(self.update_plan)
         self.vram_boost.valueChanged.connect(self.update_plan)
+        self.test_curve_clock.toggled.connect(self.update_plan)
+        self.curve_boost.valueChanged.connect(self.update_plan)
         self.tune_vram.toggled.connect(self.update_plan)
         self.floor.valueChanged.connect(self.update_plan)
         self.step.currentIndexChanged.connect(self.update_plan)
@@ -277,6 +308,8 @@ class RadeonScanDialog(W.QDialog):
                     "can_set_offset": False,
                     "unavailable": True,
                     "can_test_references": False,
+                    "can_test_boundaries": False,
+                    "can_test_reference_clocks": False,
                     "reason": error or "The selected card is no longer available.",
                 }
         with C.QSignalBlocker(self.cards):
@@ -320,7 +353,15 @@ class RadeonScanDialog(W.QDialog):
                 self.profile.addItem("Performance", "performance")
             if card.get("calibration_references_mv"):
                 self.profile.addItem("Five-point calibration · experimental", "five-zone")
+            if card.get("voltage_boundaries"):
+                self.profile.addItem("Six-point voltage curve · experimental", "six-zone")
             self.profile.setCurrentIndex(max(0, self.profile.findData(record.profile)))
+            self.test_curve_clock.setChecked(record.curve_clock_enabled)
+            curve_profile = "six-zone" if card.get("voltage_boundaries") else "five-zone"
+            bounds = calibration_clock_range(card, curve_profile)
+            room = (bounds[1] - bounds[0]) if bounds else 0
+            self.curve_boost.setRange(int(room > 0), room)
+            self.curve_boost.setValue(room if record.curve_boost is None else record.curve_boost)
             self.boost_label.setText("Highest core clock offset" if signed else "Max core ceiling increase")
             self.boost.setPrefix("" if signed else "+")
             self.boost.setSingleStep(25 if signed else 1)
@@ -353,7 +394,9 @@ class RadeonScanDialog(W.QDialog):
             return
         record = self.selected
         self.plan_valid = False
+        self.full_plan = ""
         if record is None:
+            self.plan_details.hide()
             self.details.setText("The daemon found no Radeon cards.")
             self.plan.clear()
         else:
@@ -368,7 +411,12 @@ class RadeonScanDialog(W.QDialog):
             )
             record.vram_enabled = self.tune_vram.isChecked()
             performance = record.profile == "performance"
-            reference_mode = record.profile == "five-zone"
+            reference_mode = record.calibration
+            core_option = reference_mode and self.curve_boost.maximum() > 0
+            self.form.setRowVisible(self.test_curve_clock, core_option)
+            record.curve_clock_enabled = self.test_curve_clock.isChecked() and self.curve_boost.maximum() > 0
+            record.curve_boost = self.curve_boost.value()
+            self.form.setRowVisible(self.curve_boost, core_option and record.curve_clock_enabled)
             self.form.setRowVisible(self.floor, not reference_mode)
             self.form.setRowVisible(self.step, not reference_mode)
             self.form.setRowVisible(self.boost, performance)
@@ -422,14 +470,43 @@ class RadeonScanDialog(W.QDialog):
             if reason:
                 info.append(reason)
             self.details.setText(" · ".join(info))
+            if reference_mode and record.profile == "six-zone":
+                data = card.get("voltage_boundaries") or []
+                if data:
+                    self.details.setText("Signed voltage offsets " + ", ".join(f"{r['offset_mv']:+d}" for r in data) + " mV")
             if reference_mode:
-                self.plan_valid = bool(card.get("can_test_references") and not self.lact_active)
-                reason = "LACT is managing this card." if self.lact_active else card.get("reference_reason")
-                self.plan.setText(describe_reference_scan() if self.plan_valid else (reason or "Reference trials unavailable."))
+                six = record.profile == "six-zone"
+                self.plan_valid = bool(card.get("can_test_boundaries" if six else "can_test_references") and not self.lact_active)
+                self.plan_details.setVisible(six and self.plan_valid)
+                reason = "LACT is managing this card." if self.lact_active else card.get("boundary_reason" if six else "reference_reason")
+                bounds = calibration_clock_range(card, record.profile)
+                target = bounds[0] + record.curve_boost if record.curve_clock_enabled and bounds else None
+                if self.plan_valid:
+                    self.full_plan = calibration_plan(record.profile, card, target)
+                    plan = self.full_plan
+                    if six:
+                        expanded = self.plan_details.isChecked()
+                        arrow = C.Qt.ArrowType.DownArrow if expanded else C.Qt.ArrowType.RightArrow
+                        self.plan_details.setArrowType(arrow)
+                        if expanded:
+                            plan = plan.replace(" Index ", "\nIndex ")
+                        else:
+                            plan = (
+                                "Lower each offset in 10 mV steps. OpenCL and Quake II RTX take "
+                                "about 2 min per probe and 4 min per full check, plus control runs. "
+                                "Each trial restores the starting settings."
+                            )
+                            if target is not None:
+                                clock = "core offsets" if card.get("boundary_core_key") == "sclk_offset_mhz" else "core ceilings"
+                                plan += f" Then test {clock} through {target} MHz."
+                else:
+                    plan = reason or "Calibration unavailable."
+                self.plan.setText(plan)
                 self.options.setEnabled(self.process is None)
-                self.start_button.setText("Start five-point test")
+                self.start_button.setText("Start six-point test" if six else "Start five-point test")
                 self.start_button.setEnabled(self.plan_valid and self.process is None)
                 return
+            self.plan_details.hide()
             try:
                 if self.lact_active:
                     raise RuntimeError("Close the LACT service before scanning.")
@@ -493,7 +570,11 @@ class RadeonScanDialog(W.QDialog):
         self.options.setEnabled(
             self.process is None
             and bool(
-                record and (record.card.get("can_set_offset") or record.card.get("calibration_references_mv")) and not self.lact_active
+                record
+                and not self.lact_active
+                and (record.card.get("can_set_offset")
+                     or record.card.get("calibration_references_mv")
+                     or record.card.get("voltage_boundaries"))
             )
         )
         self.start_button.setEnabled(self.plan_valid and self.process is None)
@@ -504,8 +585,8 @@ class RadeonScanDialog(W.QDialog):
                 self.cards.currentText(),
                 f"Linux {os.uname().release}",
                 self.details.text(),
-                "Five-point calibration · OpenCL and Quake II RTX" if record.profile == "five-zone" else f"{record.profile.title()} · Floor {record.floor} mV · Step {record.step} mV · {FINAL_CHECKS}",
-                self.plan.text(),
+                f"{record.profile} calibration · OpenCL and Quake II RTX" if record.calibration else f"{record.profile.title()} · Floor {record.floor} mV · Step {record.step} mV · {FINAL_CHECKS}",
+                self.full_plan or self.plan.text(),
             )
         )
 
@@ -548,10 +629,12 @@ class RadeonScanDialog(W.QDialog):
             else [sys.executable, "-m", "penguin_burner"]
         )
         command.extend(["--amd-auto-uv", address])
-        if record.profile != "five-zone":
+        if not record.calibration:
             command.extend(["--amd-step-mv", str(record.step), "--amd-floor-mv", str(record.floor)])
         if record.profile == "performance":
             command.extend(["--amd-core-boost-mhz", str(record.core_bound)])
+        elif record.calibration and record.curve_clock_enabled:
+            command.extend(["--amd-core-boost-mhz", str(record.curve_boost)])
         command.extend(["--amd-profile", record.profile])
         if record.vram_bound:
             command.extend(["--amd-vram-boost-mhz", str(record.vram_bound)])
@@ -609,7 +692,8 @@ class RadeonScanDialog(W.QDialog):
         self.process = None
         self.log_file.close()
         self.log_file = None
-        reference_test = record.profile == "five-zone"
+        curve_profile = record.profile if record.calibration else None
+        tested_curve_clock = record.curve_clock_enabled
         before = record.card
         tested_clock, tested_memory = bool(record.core_bound), bool(record.vram_bound)
         stopped = not self.stop_button.isEnabled()
@@ -644,13 +728,24 @@ class RadeonScanDialog(W.QDialog):
             setting = "voltage offset and core clock offset"
         if tested_memory:
             setting = "voltage offset, core ceiling and VRAM ceiling"
-        if reference_test:
-            setting = "calibration references"
+        if curve_profile is not None:
+            six = curve_profile == "six-zone"
+            field = "voltage_boundaries" if six else "calibration_references_mv"
+            saved = before.get(field) or []
+            expected = [r["offset_mv"] for r in saved] if six else saved
+            receipt = result.get("restored_offsets_mv" if six else "restored_references_mv")
+            setting = "voltage offsets" if six else "calibration references"
             restored = bool(
-                not after.get("unavailable") and before.get("calibration_references_mv")
-                and after.get("calibration_references_mv") == before.get("calibration_references_mv")
-                and code == 0 and result.get("restored_references_mv") == before.get("calibration_references_mv")
+                not after.get("unavailable") and saved and after.get(field) == saved
+                and code == 0 and result.get("pci_bus_id") == before["pci_bus_id"]
+                and result.get("profile") == curve_profile and result.get("verification") == "both"
+                and receipt == expected
             )
+            if tested_curve_clock:
+                key = before.get("boundary_core_key") if six else "sclk_max_mhz"
+                restored = restored and key is not None and before.get(key) is not None and (
+                    before[key] == after.get(key) == result.get("restored_curve_core_mhz"))
+                setting += " and core clock"
         message += (
             f" Starting {setting} restored."
             if restored

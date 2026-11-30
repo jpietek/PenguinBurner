@@ -129,7 +129,10 @@ fn handle_connection(stream: UnixStream, sup: &Arc<Mutex<Supervisor>>) {
                 let method = value.get("method").and_then(Value::as_str).unwrap_or("");
                 if matches!(
                     method,
-                    "amd_set_offset" | "amd_set_references" | "amd_release_offset"
+                    "amd_set_offset"
+                        | "amd_set_references"
+                        | "amd_set_boundaries"
+                        | "amd_release_offset"
                 ) {
                     let response = crate::amd_rpc::handle(&writer, &value)
                         .map(api::MethodResult::Value)

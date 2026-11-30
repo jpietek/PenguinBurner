@@ -1,6 +1,6 @@
 # PenguinBurner 0.9.0-amd experimental candidate
 
-This branch adds a temporary Radeon voltage-offset scan to the 0.9.0 UI and game telemetry candidate. The package version is `0.9.0+amd`. The scan adapts the offset ladder from [Eugene Flanagin’s Tux Burner v0.99](https://github.com/eugenesflanagin-spec/tux-burner/releases/tag/v0.99). The author tested that release on one RX 9070 XT. Qualification of this port on the RX 9070 XT and the desktop RX 6600 XT is pending.
+This branch adds a temporary Radeon voltage-offset scan to the 0.9.0 UI and game telemetry candidate. The package version is `0.9.0+amd`. The scan adapts the offset ladder from [Eugene Flanagin’s Tux Burner v0.99](https://github.com/eugenesflanagin-spec/tux-burner/releases/tag/v0.99). The author tested that release on one RX 9070 XT. Physical qualification of this port is pending on RDNA 2, 3 and 4.
 
 ## Preparing the experimental build
 
@@ -13,7 +13,7 @@ PENGUIN_BURNER_REQUIRE_DAEMON=1 PENGUIN_BURNER_REQUIRE_NATIVE_LAYER=1 PENGUIN_BU
 .venv/bin/pburn-cli --daemon-status
 ```
 
-Confirm the daemon reports `0.9.0+amd` and `amd-offset-scan-v1`. Run the commands below with the same virtual environment active. Status can run on older kernels. Temporary tuning requires Linux socket peer pidfd support (normally kernel 6.5 or newer), so the daemon can restore settings when a scan process dies.
+Confirm the daemon reports `0.9.0+amd` and `amd-offset-scan-v1`. Run the commands below with the same virtual environment active. Status can run on older kernels. Temporary tuning requires Linux socket peer pidfd support (normally kernel 6.5 or newer), so the daemon can restore settings when a scan process dies. Before a temporary write the daemon records the board identity, original settings and intended change in a private runtime directory. If the daemon itself restarts during the same boot, it checks that the board and settings still match before restoring them. A separate tuning tool’s subsequent settings take precedence. If a cap changes during a failed clock commit and the driver supplies no default cap to identify a firmware reset, the daemon preserves the observed cap and logs the ambiguity.
 
 ## Testing RX 9070 XT Performance
 
@@ -58,7 +58,7 @@ pburn-cli --amd-auto-uv --amd-profile performance --amd-core-boost-mhz 100 --amd
 
 On desktop Navi 23, device `1002:73ff` revisions `c1` (RX 6600 XT) and `c7` (RX 6600) qualify for the range-less fallback. Mobile and unknown revisions require a driver-reported voltage range. A card with OverDrive unavailable remains read-only. The RX 9070 XT uses the driver-reported voltage range with a −150 mV software floor. Physical qualification is pending on both cards.
 
-On an RX 6600 XT with a recognized per-part PowerPlay table, the Radeon dialog and `--amd-status` display its five current firmware voltage references in mV. Each reference belongs to the same calibration table. The values come from the selected board and may differ from factory settings.
+On an RX 6600 XT with a recognized per-part PowerPlay table, the Radeon dialog and `--amd-status` display its five current firmware voltage references in mV. These five numbers are inputs to the board’s per-part DFLL droop model. The scan requires that the table selects DFLL as the graphics clock source. The values come from the selected board and may differ from factory settings.
 
 ### Optional RX 6600 XT five-point scan
 
@@ -71,6 +71,24 @@ pburn-cli --amd-auto-uv --amd-profile five-zone
 
 The root daemon snapshots the selected board’s active PowerPlay table. A trial reduces one voltage reference by 6.25 or 12.5 mV. Applying or restoring a trial reloads the table in the running driver and reinitializes GPU power management. The scan does not flash the VBIOS. The reported voltage references are calibration inputs. Any resulting change in clock or voltage must be measured on the board.
 
-The scan measures the starting settings, isolated trials, and complete candidates under OpenCL and Quake II RTX. Efficiency ranks measured FPS per watt while preserving frame rate. Performance ranks measured FPS. A point needs actual samples in its voltage region to support a recommendation. When the evidence does not justify a change, the result can retain the starting settings. The two recommendations can coincide. The original table is restored at the end. Use the private timestamped log or **Copy report** to share trial requests, readbacks, sensor readings, score comparisons and restoration results.
+The scan measures the starting settings, isolated trials, and complete candidates under OpenCL and Quake II RTX. Efficiency requires at least a 6 mV reduction in measured mean VDDGFX in each changed voltage region (one nominal 6.25 mV VID increment at integer sensor precision) at mean clocks within 1% of the starting run. It ranks the qualifying candidates by measured FPS per watt while preserving frame rate. Performance ranks measured FPS. The report’s `reference_dose_response` shows the observed rail change and clock coverage at each tested depth. A point needs actual samples in its voltage region to support a recommendation. When the evidence does not justify a change, the result can retain the starting settings. The two recommendations can coincide. The original table is restored at the end. Use the private timestamped log or **Copy report** to share trial requests, readbacks, sensor readings, score comparisons and restoration results.
 
 The local scan history matches the PCI slot and a hash of the board identity. When two boards report identical device, subsystem and revision values and supply no unique hardware ID, swapping them in the same slot can retain the earlier conservative scan limit. Older records containing only a slot address are ignored.
+
+To raise the core ceiling after the five-point Efficiency scan, enable **Test higher core clocks after calibration** or add `--amd-core-boost-mhz N`. The scan holds the measured Efficiency curve and tests up to N additional MHz in 25 MHz steps, including the requested endpoint. It compares Q2RTX performance with the same curve at the starting clock and retains a faster verified voltage-only result when appropriate. Omitting the option keeps the starting clock.
+
+## Testing six voltage offsets on RDNA 4 and RDNA 3
+
+Use **Six-point voltage curve · experimental** on a qualified Navi 48 (including RX 9070 XT, PCI device `1002:7550`) or Navi 31 (including RX 7900 XTX, `1002:744c`). The mode requires the [optional AMDGPU patch and build instructions](../packaging/kernel/README.md), enabled OverDrive, and six driver-reported writable ranges. Installing the PenguinBurner wheel alone supplies the global scan on supported stock kernels. Check the selected card’s capabilities with `pburn-cli --amd-status`.
+
+```sh
+pburn-cli --amd-plan --amd-profile six-zone
+pburn-cli --amd-auto-uv --amd-profile six-zone
+pburn-cli --amd-auto-uv --amd-profile six-zone --amd-core-boost-mhz 100
+```
+
+Each of the six controls is a signed voltage offset at a firmware curve boundary. The daemon reads the starting offsets individually, including any existing nonuniform settings. The scan explores lower offsets within each reported range, measures candidates against the unchanged settings, and retests combined changes. The driver reports index and mV range for each boundary. PenguinBurner measures the effect on the entire Q2RTX workload. A firmware readback confirms the programmed tuple. Determining which clock ranges respond to a given boundary requires measurements on the physical card across more than one operating point. A scan can take hours when a board offers wide offset ranges.
+
+Efficiency ranks verified candidates by FPS per watt and reports joules per frame. A matched-clock undervolt needs at least 7 mV lower mean VDDGFX and allows at most 1% FPS loss against its controls. A power-limited result can also qualify when achieved clocks and FPS rise at least 1% at the same measured power cap and the same requested clock. The report identifies which evidence qualified the result. Performance can test a higher core setting on the selected Efficiency curve. On Navi 48 this raises the signed core clock offset. On Navi 31 it raises the absolute clock ceiling. The clock search is optional in the GUI and CLI. Each finalist runs 120 seconds of OpenCL and 120 seconds of Q2RTX on the selected PCI device.
+
+After the scan the daemon restores the original curve and any core setting it owned. If the driver reports a nonuniform starting curve, use six-point mode to preserve it. The timestamped AMD debug log includes offsets, clock settings, sensor readings, sampled render seconds in 100 MHz clock bands, control runs, scores and restoration. Power savings and stability depend on the individual board and workload.

@@ -406,3 +406,96 @@ def test_switch_back_to_efficiency_launches_voltage_only(
     args = dialog.output.toPlainText()
     assert "--amd-profile efficiency" in args
     assert "--amd-core-boost-mhz" not in args and "--amd-vram-boost-mhz" not in args
+
+
+@pytest.mark.parametrize(
+    ("profile", "boost", "readback_ok"),
+    [("six-zone", False, True), ("six-zone", True, False), ("five-zone", True, True)],
+)
+def test_curve_controls_launch_and_confirm_the_selected_board_and_clock(
+    qtbot, status_socket, monkeypatch, tmp_path, profile, boost, readback_ok
+):
+    six = profile == "six-zone"
+    card = status_socket["cards"][0 if six else 1]
+    clocks = (-25, 50) if six else (2491, 2750)
+    if six:
+        original = [-15, -5, 0, -10, -5, 0]
+        card.update(
+            can_set_offset=False,
+            reason="The voltage boundaries have distinct offsets.",
+            voltage_boundaries=[{"offset_mv": v, "min_mv": -100, "max_mv": 0} for v in original],
+            can_test_boundaries=True,
+            boundary_core_key="sclk_offset_mhz",
+            boundary_core_mhz=clocks[0],
+            boundary_core_max_mhz=clocks[1],
+            sclk_offset_mhz=clocks[0],
+        )
+    else:
+        original = card["calibration_references_mv"]
+        card["can_test_reference_clocks"] = True
+    clock_key = "sclk_offset_mhz" if six else "sclk_max_mhz"
+    vector_key = "offsets_mv" if six else "references_mv"
+    row = {vector_key: original, "avg_fps": 60, "avg_power_w": 140}
+    perf = {**row, "avg_fps": 62}
+    if boost:
+        perf["core_mhz" if six else "sclk_max_mhz"] = clocks[0] + 25
+    result = {
+        "profile": profile,
+        "pci_bus_id": card["pci_bus_id"],
+        "verification": "both",
+        "measured_profiles": {"efficiency": row, "performance": perf},
+        "restored_" + vector_key: original,
+        "restored_curve_core_mhz": clocks[0] if boost else None,
+        "curve_core_key": clock_key if boost else None,
+    }
+    stub = tmp_path / "pburn-cli"
+    stub.write_text(
+        f"#!{sys.executable}\nimport sys\nprint(' '.join(sys.argv[1:]))\n"
+        f"print({json.dumps(result, indent=2)!r})\n"
+    )
+    stub.chmod(0o755)
+    monkeypatch.setattr(sys, "argv", [str(tmp_path / "pburn")])
+    dialog = RadeonScanDialog(None, amd_status(), has_nvidia=False)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.cards.setCurrentIndex(0 if six else 1)
+    if six:
+        assert not dialog.start_button.isEnabled() and dialog.profile.isEnabled()
+    dialog.profile.setCurrentIndex(dialog.profile.findData(profile))
+    assert dialog.test_curve_clock.isVisible() and not dialog.test_curve_clock.isChecked()
+    assert not dialog.curve_boost.isVisible() and not dialog.floor.isVisible()
+    assert not dialog.tune_vram.isVisible() and dialog.start_button.isEnabled()
+    if six:
+        assert dialog.plan_details.isVisible() and not dialog.plan_details.isChecked()
+        assert "10 mV" in dialog.plan.text() and "4 min" in dialog.plan.text()
+        assert "Index 6:" not in dialog.plan.text()
+        dialog.plan_details.click()
+        assert "\nIndex 6:" in dialog.plan.text()
+        dialog.plan_details.click()
+        dialog.copy_button.click()
+        assert "Index 6:" in QApplication.clipboard().text()
+        qtbot.waitUntil(lambda: dialog.notes.visibleRegion().boundingRect().height() == dialog.notes.height())
+    else:
+        assert not dialog.plan_details.isVisible()
+    if boost:
+        dialog.test_curve_clock.click()
+        assert dialog.curve_boost.isVisible() and dialog.curve_boost.value() == clocks[1] - clocks[0]
+        dialog.curve_boost.setValue(25)
+        assert f"through {clocks[0] + 25} MHz" in dialog.plan.text()
+    dialog.start_button.click()
+    if not readback_ok:
+        # A driver capability disappearing must not erase the requested clock from the receipt check.
+        card["boundary_core_max_mhz"] = None
+        card[clock_key] = clocks[0] + 25
+    qtbot.waitUntil(lambda: dialog.process is None)
+    args = dialog.output.toPlainText().splitlines()[0].split()
+    opts = ["--amd-core-boost-mhz", "25"] if boost else []
+    assert args == ["--amd-auto-uv", card["pci_bus_id"], *opts, "--amd-profile", profile, "--amd-verify", "both"]
+    dialog.copy_button.click()
+    report = QApplication.clipboard().text()
+    assert "60.0 FPS at 140.0 W" in report and "62.0 FPS at 140.0 W" in report
+    setting = "voltage offsets" if six else "calibration references"
+    if boost:
+        setting += " and core clock"
+        assert ("core offset +0 MHz" if six else "core ceiling 2516 MHz") in report
+    assert f"Starting {setting} {'restored' if readback_ok else 'could not be confirmed'}." in report
