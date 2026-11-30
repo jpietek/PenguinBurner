@@ -18,6 +18,7 @@ from cli.runtime_config_file import (
     ui_strings_from_runtime_config,
     ui_strings_to_runtime_config,
 )
+from profiles.uv.profile_rules import profile_matches_gpu_target
 from ui.assets import asset_image_path
 from ui.components.elided_label import ElidedLabel
 from ui.constants import APP_DISPLAY_NAME
@@ -48,19 +49,26 @@ APPEARANCE_KEYS = {
 LIBRARY_TAB = 2
 
 
-def scan_profile_id(profiles: list[dict], candidate_id) -> str:
-    """The saved profile a scan candidate became ("" when none matches)."""
-    candidate_id = str(candidate_id or "").strip()
-    if not candidate_id:
+def scan_profile_id(profiles: list[dict], result: dict, gpu_uuid: str, *, single_gpu: bool) -> str:
+    """Resolve the saved archive, with a scoped candidate lookup for older workers."""
+    profile_id = str(result.get("profile_id") or "")
+    candidate_id = str(result.get("candidate_id") or "")
+    if profile_id:
+        matches = [p for p in profiles if p.get("profile_id") == profile_id]
+        if len(matches) != 1:
+            return ""
+    elif candidate_id and not result.get("gpu_uuid"):
+        matches = [p for p in profiles if p.get("candidate_id") == candidate_id]
+    else:
         return ""
-    return next(
-        (
-            str(p.get("profile_id") or "")
-            for p in profiles
-            if str(p.get("candidate_id") or "") == candidate_id
-        ),
-        "",
-    )
+    allow_legacy = single_gpu and not result.get("gpu_uuid")
+    owned = [
+        p for p in matches
+        if profile_matches_gpu_target(p, gpu_uuid, target_chosen=True, single_gpu=allow_legacy)
+    ]
+    if len(owned) != 1:
+        return ""
+    return str(owned[0].get("profile_id") or "")
 
 
 def load_appearance() -> AppearanceSettings:
@@ -282,16 +290,18 @@ class ShellWindow(W.QWidget):
         if library is not None:
             library.library.set_profile_summaries(None)
 
-    def show_scan_profile(self, result: dict) -> None:
-        """A tier's verified profile was saved: show it, on the scanned GPU."""
+    def show_scan_profile(self, result: dict) -> str:
+        """Select the exact saved profile on its GPU and return its ID."""
         page = self.profiles_tab.page
         self.profiles_changed()
-        gpu_index = result.get("gpu_index")
-        if gpu_index is not None:
-            page.set_target_gpu(int(gpu_index))
-        profile_id = scan_profile_id(page.profiles, result.get("candidate_id"))
-        if profile_id:
-            page.show_new_profile(profile_id)
+        gpu = page.target.find_gpu(result.get("gpu_index"), str(result.get("gpu_uuid") or ""))
+        if gpu is None or not gpu.uuid:
+            return ""
+        profile_id = scan_profile_id(page.profiles, result, gpu.uuid, single_gpu=page.target.single_gpu)
+        if not profile_id or not page.set_target_gpu(gpu.index, gpu_uuid=gpu.uuid):
+            return ""
+        page.show_new_profile(profile_id)
+        return profile_id
 
     def apply_scan_profile(self, summary: dict) -> None:
         """A completed scan applies its profile through the daemon once the
@@ -299,15 +309,7 @@ class ShellWindow(W.QWidget):
 
         def apply() -> None:
             page = self.profiles_tab.page
-            self.profiles_changed()
-            gpu_index = summary.get("gpu_index")
-            if gpu_index is not None:
-                page.set_target_gpu(int(gpu_index))
-            profile_id = scan_profile_id(page.profiles, summary.get("candidate_id"))
-            if profile_id:
-                page.show_new_profile(profile_id)
-            else:
-                profile_id = page.lead_id()
+            profile_id = self.show_scan_profile(summary)
             if not profile_id:
                 return
             # A scan must never turn off a fan curve the user had running.

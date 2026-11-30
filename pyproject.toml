@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "penguin-burner"
-version = "0.9.0"
-description = "Automatic NVIDIA GPU undervolting, overclocking, and per-game tuning for Linux: one Auto-UV scan saves three verified tiers, adaptive switching by frame rate, a Steam, Lutris, Heroic and Faugus game library, and an in-game overlay with frame latency estimates"
+version = "0.9.0+amd"
+description = "Automatic NVIDIA GPU undervolting, overclocking, and per-game tuning for Linux: one Auto-UV scan saves three verified tiers, adaptive switching by frame rate, a Steam, Lutris, Heroic and Faugus game library, and an in-game overlay with frame latency estimates, plus experimental Radeon voltage-offset scans"
 requires-python = ">=3.11"
 dynamic = ["readme"]
 license = { file = "LICENSE" }
@@ -14,6 +14,7 @@ authors = [
 ]
 keywords = [
   "nvidia",
+  "radeon",
   "undervolting",
   "overclocking",
   "adaptive",

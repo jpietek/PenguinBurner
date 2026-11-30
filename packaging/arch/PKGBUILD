@@ -1,9 +1,9 @@
 # Maintainer: PenguinBurner contributors
 
 pkgname=penguin-burner
-pkgver=0.9.0
+pkgver=0.9.0+amd
 pkgrel=1
-pkgdesc='Automatic NVIDIA GPU undervolting, overclocking and adaptive per-game tuning'
+pkgdesc='NVIDIA tuning, experimental Radeon Auto-UV and per-game telemetry'
 arch=('x86_64')
 url='https://github.com/jpietek/PenguinBurner'
 license=('GPL-3.0-or-later')

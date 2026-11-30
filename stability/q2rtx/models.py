@@ -72,6 +72,8 @@ class Q2RTXStabilityConfig:
     # serialized section afterwards. The combined load stresses render and
     # compute units at once and removes the companion's wall-clock cost.
     companion_concurrent: bool = False
+    # When set, the managed renderer must confirm this exact Vulkan UUID.
+    vulkan_device_uuid: str = ""
 
 
 @dataclass(slots=True)
@@ -97,6 +99,7 @@ class Q2RTXStabilityResult:
     benchmark_summary: Q2RTXBenchmarkSummary | None = None
     benchmark_measure_start_s: float | None = None
     benchmark_telemetry_samples: list[TelemetrySample] | None = None
+    pinned_device_lost_during_measurement: bool = False
 
     def measurement_telemetry_samples(self) -> list[TelemetrySample]:
         if self.benchmark_telemetry_samples is not None:

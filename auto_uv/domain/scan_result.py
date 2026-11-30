@@ -15,10 +15,14 @@ def build_voltage_scan_result(
     initial_probe: AutoUvProbeSummary | None,
     probe_history: list[AutoUvProbeSummary],
     final_probe: AutoUvProbeSummary | None,
+    profile_id: str = "",
+    gpu_uuid: str = "",
 ) -> AutoUvVoltageScanResult:
     baseline_probe = initial_probe
     return AutoUvVoltageScanResult(
         success=True,
+        profile_id=profile_id,
+        gpu_uuid=gpu_uuid,
         final_voltage_mv=int(final_voltage_mv),
         lock_clock_mhz=int(final_lock_clock_mhz),
         stop_reason="candidate-sweep-complete",

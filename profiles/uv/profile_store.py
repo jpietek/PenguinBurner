@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import fcntl
 import json
+import os
 import re
 from collections.abc import Sequence
 from datetime import datetime
@@ -12,7 +14,9 @@ from common.penguin_burner_paths import (
     default_user_config_dir,
 )
 from profiles.gpu_identity import (
+    GPU_COMPATIBILITY_MISMATCH,
     normalized_gpu_identity,
+    profile_gpu_compatibility,
     profile_gpu_identity,
     profile_gpu_label,
     profile_gpu_uuid,
@@ -132,10 +136,27 @@ def archive_auto_uv_profile(final_curve_payload: dict) -> Path:
             "profile_source": str(payload.get("profile_source") or "auto-uv-final"),
         }
     )
-    return atomic_write_json(
+    return write_profile_archive(
         auto_uv_profiles_dir() / f"auto-uv-profile-{profile_id}.json",
         payload,
     )
+
+
+def write_profile_archive(path: Path, payload: dict, *, durable: bool = False) -> Path:
+    """Serialize competing saves so a reused archive ID cannot replace another GPU's profile."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        if path.exists():
+            existing = read_json_object(path)
+            if existing is None or (
+                profile_gpu_uuid(existing).casefold() != profile_gpu_uuid(payload).casefold()
+            ):
+                raise ValueError(f"Cannot replace profile with a different or unknown owner: {path}")
+        return atomic_write_json(path, payload, durable=durable)
+    finally:
+        os.close(directory)
 
 
 def mark_auto_uv_profile_verified(
@@ -162,7 +183,9 @@ def mark_auto_uv_profile_verified(
     updated["verified_at"] = now
     updated.setdefault("profile_source", "auto-uv-final")
     normalized_identity = normalized_gpu_identity(gpu_identity or {})
-    if str(normalized_identity.get("uuid") or "").strip():
+    target_uuid = str(normalized_identity.get("uuid") or "").strip()
+    if target_uuid:
+        _validate_profile_binding(payload, target_uuid)
         updated["gpu_identity"] = normalized_identity
 
     merged_verification = {}
@@ -219,12 +242,7 @@ def bind_auto_uv_profile_gpu_identity(
     target_uuid = str(normalized_identity.get("uuid") or "").strip()
     if not target_uuid:
         raise ValueError("GPU identity requires a stable UUID")
-    existing_identity = profile_gpu_identity(payload)
-    existing_uuid = str(existing_identity.get("uuid") or "").strip()
-    if existing_uuid and existing_uuid.casefold() != target_uuid.casefold():
-        raise ValueError(
-            f"profile is already bound to {existing_uuid}, not {target_uuid}"
-        )
+    _validate_profile_binding(payload, target_uuid)
     updated = dict(payload)
     updated["gpu_identity"] = normalized_identity
     written_path = atomic_write_json(path, updated)
@@ -233,6 +251,12 @@ def bind_auto_uv_profile_gpu_identity(
         target_uuid,
     )
     return written_path
+
+
+def _validate_profile_binding(payload: dict, target_uuid: str) -> None:
+    if profile_gpu_compatibility(payload, target_uuid) == GPU_COMPATIBILITY_MISMATCH:
+        owner = profile_gpu_uuid(payload) or "an unassigned NVIDIA GPU"
+        raise ValueError(f"profile is already bound to {owner}, not {target_uuid}")
 
 
 def mark_auto_uv_profile_verification_failed(
@@ -709,18 +733,27 @@ def resolve_auto_uv_profile(
             return None
         return path, payload
 
-    for profile in read_auto_uv_profiles(
+    profiles = read_auto_uv_profiles(
         include_unverified_user_edits=bool(allow_unverified)
-    ):
-        if text in {
-            str(profile.get("profile_id", "")),
-            str(profile.get("candidate_id", "")),
-            Path(str(profile.get("path", ""))).name,
-            Path(str(profile.get("path", ""))).stem,
-        }:
-            path = Path(str(profile.get("path", ""))).expanduser()
-            return path, profile
-    return None
+    )
+    profile = profile_for_archive_selector(profiles, text)
+    return (Path(str(profile["path"])).expanduser(), profile) if profile else None
+
+
+def profile_for_archive_selector(profiles: list[dict], selector: str) -> dict | None:
+    """An archive ID takes precedence over a candidate alias on another GPU."""
+    archives = [p for p in profiles if p.get("profile_id") == selector]
+    if archives:
+        return archives[0] if len(archives) == 1 else None
+    matches = []
+    for profile in profiles:
+        path = str(profile.get("path") or "")
+        if path and selector in {path, Path(path).name, Path(path).stem}:
+            return profile
+        if profile.get("candidate_id") == selector:
+            matches.append(profile)
+    owners = {profile_gpu_uuid(p).casefold() for p in matches}
+    return matches[0] if len(owners) == 1 else None
 
 
 def _is_deletable_auto_uv_profile_path(path: Path) -> bool:

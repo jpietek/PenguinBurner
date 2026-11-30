@@ -72,9 +72,13 @@ def profile_gpu_compatibility(
     target_uuid: object,
 ) -> str:
     profile_uuid = profile_gpu_uuid(profile)
-    if not profile_uuid:
-        return GPU_COMPATIBILITY_LEGACY
     selected_uuid = str(target_uuid or "").strip()
+    if not profile_uuid:
+        # Unbound legacy archives contain NVIDIA V/F points. The donor's
+        # Radeon identities use the AMD- namespace, including on single-GPU hosts.
+        if selected_uuid.casefold().startswith("amd-"):
+            return GPU_COMPATIBILITY_MISMATCH
+        return GPU_COMPATIBILITY_LEGACY
     if not selected_uuid:
         return GPU_COMPATIBILITY_TARGET_UNKNOWN
     if profile_uuid.casefold() == selected_uuid.casefold():

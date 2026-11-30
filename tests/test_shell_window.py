@@ -19,6 +19,7 @@ import ui.shell_window as shell
 from cli import runtime_config_file
 from ui.design.tokens import AppearanceSettings, resolve_colors
 from ui.features.overlay.overlay_page import OverlayPage
+from ui.features.profiles.profile_model import GpuTarget, Target
 from ui.features.profiles.profiles_page import ProfilesPage
 from ui.features.tuning.auto_uv_page import AutoUvPage
 
@@ -327,7 +328,11 @@ def test_a_completed_scan_applies_its_profile(window, monkeypatch, silent_fan):
         {"profile_id": "old", "candidate_id": "c0"},
         {"profile_id": "new", "candidate_id": "c1"},
     ]
-    monkeypatch.setattr(page, "set_target_gpu", lambda index: calls.append(("gpu", index)))
+    page.target = Target((GpuTarget(index=0, uuid="GPU-test", name="RTX"),), "GPU-test")
+    def set_target(index, **_):
+        calls.append(("gpu", index))
+        return True
+    monkeypatch.setattr(page, "set_target_gpu", set_target)
     monkeypatch.setattr(page, "show_new_profile", lambda pid: calls.append(("show", pid)))
     monkeypatch.setattr(page, "silent_fan_enabled", lambda: False)
     monkeypatch.setattr(page, "set_silent_fan", lambda on: calls.append(("fan", on)))
@@ -349,6 +354,8 @@ def test_a_saved_scan_profile_is_shown_and_reloads_the_library_gate(window, monk
     monkeypatch.setattr(window.profiles_tab.source, "refresh", lambda: None)
     monkeypatch.setattr(page, "reload", lambda: None)
     page.profiles = [{"profile_id": "p1", "candidate_id": "c9"}]
+    page.target = Target((GpuTarget(index=0, uuid="GPU-test", name="RTX"),), "GPU-test")
+    monkeypatch.setattr(page, "set_target_gpu", lambda *_args, **_kwargs: True)
     monkeypatch.setattr(page, "show_new_profile", shown.append)
     scan.profile_saved.emit({"candidate_id": "c9", "gpu_index": 0})
     assert shown == ["p1"] and summaries == [None]
@@ -356,11 +363,36 @@ def test_a_saved_scan_profile_is_shown_and_reloads_the_library_gate(window, monk
     assert summaries == [None, None]
 
 
-def test_scan_profile_id_matches_the_candidate():
-    profiles = [{"profile_id": "a", "candidate_id": "c1"}, {"profile_id": "b"}]
-    assert shell.scan_profile_id(profiles, "c1") == "a"
-    assert shell.scan_profile_id(profiles, "") == ""
-    assert shell.scan_profile_id(profiles, "missing") == ""
+def test_scan_completion_matches_archive_on_the_scanned_gpu(window, monkeypatch, offline_profiles):
+    from ui.features.tuning.gpu_selection import GpuChoice
+
+    nv, amd = "GPU-rtx", "AMD-radeon"
+    cards = [GpuChoice(0, "RTX", uuid=nv), GpuChoice(0, "Radeon", uuid=amd)]
+    rows = [
+        {"profile_id": pid, "candidate_id": "same", "gpu_identity": {"uuid": owner}}
+        for pid, owner in [("rtx-1", nv), ("radeon-1", amd), ("radeon-2", amd)]
+    ]
+    monkeypatch.setattr(offline_profiles, "detected_gpu_choices", lambda: cards)
+    monkeypatch.setattr(offline_profiles, "read_auto_uv_profile_summaries", lambda: rows)
+    page = window.profiles_tab.page
+    applied = []
+    monkeypatch.setattr(page, "apply_profile", lambda pid: applied.append((page.target.uuid, pid)))
+
+    def complete(**fields):
+        window.apply_scan_profile({"gpu_index": 0, "candidate_id": "same", **fields})
+        W.QApplication.processEvents()
+
+    complete(gpu_uuid=amd, profile_id="radeon-2")
+    assert applied == [(amd, "radeon-2")]
+    assert {p["profile_id"] for p in page.visible()} == {"radeon-1", "radeon-2"}
+    complete(gpu_uuid=amd, profile_id="rtx-1")
+    complete(gpu_uuid=amd, profile_id="deleted")
+    complete()
+    cards.pop()  # USB/eGPU removal before the queued completion.
+    complete(gpu_uuid=amd, profile_id="radeon-2")
+    assert applied == [(amd, "radeon-2")]
+    complete()  # An older NVIDIA worker on a single GPU.
+    assert applied[-1] == (nv, "rtx-1")
 
 
 def test_one_import_afterburner_action_lands_on_profiles(window, monkeypatch):

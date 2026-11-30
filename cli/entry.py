@@ -30,6 +30,7 @@ from runtime.support.runtime_service import (
     uninstall_systemd_service,
 )
 
+from .amd import dispatch_amd
 from .runtime_profile_argument import (
     runtime_profile_selector_allows_unverified_from_argv,
     runtime_profile_selector_from_argv,
@@ -45,6 +46,8 @@ def dispatch_cli(
     enable_cli_output_wrapping()
     try:
         raw_argv = list(sys.argv[1:] if argv is None else argv)
+        if any(arg.startswith("--amd-") for arg in raw_argv):
+            return dispatch_amd(raw_argv)
         runtime_flags = parse_runtime_flags(raw_argv)
         runtime_argv = runtime_flags["passthrough"]
         if runtime_flags["daemon_status"]:

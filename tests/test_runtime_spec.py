@@ -77,6 +77,21 @@ def _stub_runtime_sources(monkeypatch, *, curve=None) -> None:
     )
 
 
+@pytest.mark.parametrize("selector", ["rtx-profile", runtime_spec.STOCK_PROFILE_SELECTOR])
+def test_requested_gpu_identity_rechecked_before_building_runtime_spec(monkeypatch, selector):
+    rtx, radeon = "GPU-rtx", "AMD-radeon"
+    curve = {**_curve("rtx-profile"), "gpu_identity": {"uuid": rtx}}
+    _stub_runtime_sources(monkeypatch, curve=curve)
+    monkeypatch.setattr(runtime_spec.DaemonGpuClient, "discover_identities", lambda: [
+        SimpleNamespace(index=0, uuid=rtx), SimpleNamespace(index=0, uuid=radeon),
+    ])
+    monkeypatch.setattr(runtime_spec, "gpu_capabilities", lambda *_a, **_kw: {"identity": {"uuid": radeon}})
+    with pytest.raises(RuntimeError, match="Expected GPU GPU-rtx.*AMD-radeon"):
+        runtime_spec.build_runtime_spec_from_intent({
+            "profile_selector": selector, "gpu_index": 0, "gpu_uuid": rtx,
+        })
+
+
 def test_build_static_runtime_spec_resolves_gpu_and_profile(monkeypatch) -> None:
     _stub_runtime_sources(monkeypatch, curve=_curve("balanced-new"))
 

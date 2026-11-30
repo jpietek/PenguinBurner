@@ -9,7 +9,11 @@ from pathlib import Path
 
 from common.penguin_burner_errors import NvmlError
 from drivers.nvidia.daemon_gpu import DaemonGpuClient
-from profiles.gpu_identity import normalized_gpu_identity
+from profiles.gpu_identity import (
+    GPU_COMPATIBILITY_MISMATCH,
+    normalized_gpu_identity,
+    profile_gpu_compatibility,
+)
 from profiles.uv.profile_store import (
     mark_auto_uv_profile_verification_failed,
     mark_auto_uv_profile_verified,
@@ -88,10 +92,12 @@ def run_profile_verification(
     if not selector:
         raise NvmlError("profile verification requires --auto-uv-profile")
 
-    deps.stop_existing_penguin_burner_runtime(log=deps.log)
+    curve = deps.load_auto_uv_final_curve(selector, allow_unverified=True)
+    if curve is None:
+        raise NvmlError("Auto-UV profile not found")
+    selector = str(curve["path"])
     try:
         gpu_client = deps.gpu_client_factory(gpu_index=gpu_index)
-        gpu_client.refresh_points()
         gpu_identity = normalized_gpu_identity(
             gpu_client.capabilities().identity,
             index_at_verification=int(gpu_index),
@@ -100,6 +106,13 @@ def run_profile_verification(
         raise NvmlError(f"could not open the daemon GPU client: {exc}") from exc
     if not str(gpu_identity.get("uuid") or "").strip():
         raise NvmlError(f"GPU {int(gpu_index)} did not report a stable UUID")
+    if profile_gpu_compatibility(curve, gpu_identity["uuid"]) == GPU_COMPATIBILITY_MISMATCH:
+        raise NvmlError(f"Profile belongs to a different GPU than {gpu_identity['uuid']}")
+    deps.stop_existing_penguin_burner_runtime(log=deps.log)
+    try:
+        gpu_client.refresh_points()
+    except Exception as exc:
+        raise NvmlError(f"could not read the selected GPU's V/F points: {exc}") from exc
     vf_curve_reader = gpu_client
     gpu_policy_controller = gpu_client
 
@@ -136,7 +149,7 @@ def run_profile_verification(
 
         label, flatten_target, verify_plan, saved_resolution = apply_verify_auto_uv_profile(
             vf_curve_reader,
-            selector,
+            curve,
             gpu_policy_controller,
             dependencies=deps,
         )
@@ -307,18 +320,12 @@ def _restore_and_unlink_backup(
 
 def apply_verify_auto_uv_profile(
     vf_curve_reader,
-    selector: str,
+    auto_uv_final_curve: dict,
     gpu_policy_controller,
     *,
     dependencies: ProfileVerificationDependencies | None = None,
 ):
     deps = dependencies or ProfileVerificationDependencies()
-    auto_uv_final_curve = deps.load_auto_uv_final_curve(
-        selector,
-        allow_unverified=True,
-    )
-    if auto_uv_final_curve is None:
-        raise NvmlError("Auto-UV profile not found")
     apply_and_verify_profile_vf_plan(
         vf_curve_reader,
         auto_uv_final_curve["plan"],

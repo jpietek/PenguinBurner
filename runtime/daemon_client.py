@@ -137,6 +137,63 @@ def daemon_stream_request(
         raise RuntimeError(f"failed to connect to PenguinBurner daemon: {exc}") from exc
 
 
+def amd_status() -> dict[str, Any]:
+    """Read the daemon's Linux Radeon display devices and OverDrive capabilities."""
+    return daemon_request("amd_status", socket_path=_resolved_socket_path(None))
+
+
+def amd_set_offset(
+    pci_bus_id: str,
+    offset_mv: int,
+    *,
+    expected_offset_mv: int,
+    target_sclk_max_mhz: int | None = None,
+    expected_sclk_max_mhz: int | None = None,
+    target_sclk_offset_mhz: int | None = None,
+    expected_sclk_offset_mhz: int | None = None,
+    target_mclk_max_mhz: int | None = None,
+    expected_mclk_max_mhz: int | None = None,
+) -> dict[str, Any]:
+    """Claim or update temporary scan settings on one physical card."""
+    payload: dict[str, Any] = {
+        "method": "amd_set_offset", "pci_bus_id": pci_bus_id, "offset_mv": offset_mv,
+        "expected_offset_mv": expected_offset_mv, "temporary": True,
+    }
+    if (target_sclk_max_mhz is None) != (expected_sclk_max_mhz is None):
+        raise ValueError("AMD clock ceiling and expected ceiling must be supplied together")
+    if (target_mclk_max_mhz is None) != (expected_mclk_max_mhz is None):
+        raise ValueError("VRAM ceiling and expected ceiling must be supplied together")
+    if (target_sclk_offset_mhz is None) != (expected_sclk_offset_mhz is None):
+        raise ValueError("Signed core offset and expected offset must be supplied together")
+    if target_sclk_offset_mhz is not None:
+        if target_sclk_max_mhz is not None or target_mclk_max_mhz is not None:
+            raise ValueError("A signed core offset cannot be combined with absolute clock ceilings")
+        payload.update(target_sclk_offset_mhz=target_sclk_offset_mhz, expected_sclk_offset_mhz=expected_sclk_offset_mhz)
+    if target_mclk_max_mhz is not None:
+        payload.update(target_mclk_max_mhz=target_mclk_max_mhz, expected_mclk_max_mhz=expected_mclk_max_mhz)
+    if target_sclk_max_mhz is not None:
+        payload.update(target_sclk_max_mhz=target_sclk_max_mhz, expected_sclk_max_mhz=expected_sclk_max_mhz)
+    return daemon_payload_request(payload, socket_path=_resolved_socket_path(None), timeout_s=GPU_WRITE_TIMEOUT_S)
+
+
+def amd_set_references(
+    pci_bus_id: str, expected_q2: tuple[int, ...], steps_down: tuple[int, ...],
+) -> dict[str, Any]:
+    """Lease the selected card and stage a bounded change to its calibration references."""
+    return daemon_payload_request(
+        {"method": "amd_set_references", "pci_bus_id": pci_bus_id,
+         "expected_references_q2": list(expected_q2), "steps_down": list(steps_down), "temporary": True},
+        socket_path=_resolved_socket_path(None), timeout_s=GPU_WRITE_TIMEOUT_S,
+    )
+
+
+def amd_release_offset(pci_bus_id: str) -> dict[str, Any]:
+    return daemon_payload_request(
+        {"method": "amd_release_offset", "pci_bus_id": pci_bus_id},
+        socket_path=_resolved_socket_path(None), timeout_s=GPU_WRITE_TIMEOUT_S,
+    )
+
+
 def daemon_status(
     *,
     socket_path: str | Path = DEFAULT_DAEMON_SOCKET,

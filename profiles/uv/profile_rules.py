@@ -24,6 +24,7 @@ from profiles.uv.profile_store import (
     STOCK_PROFILE_SELECTOR,
     profile_clock_voltage_memory_summary,
     profile_display_name,
+    profile_for_archive_selector,
     profile_presentation_name,
 )
 from profiles.uv.profile_tiers import (
@@ -192,17 +193,7 @@ def profile_for_selector(profiles: list[dict], selector: str) -> dict | None:
         return None
     if text in {"latest", "__systemd_default__"}:
         return profiles[0] if profiles else None
-    for profile in profiles:
-        path = str(profile.get("path", "")).strip()
-        path_names = {Path(path).name, Path(path).stem} if path else set()
-        if text in {
-            str(profile.get("profile_id", "")),
-            str(profile.get("candidate_id", "")),
-            path,
-            *path_names,
-        }:
-            return profile
-    return None
+    return profile_for_archive_selector(profiles, text)
 
 
 def selected_profile_ids_include_selector(

@@ -36,7 +36,7 @@ Depends:
  python3-pyside6.qtwidgets (>= 6.7),
  python3-pyqtgraph (>= 0.13),
  python3-yaml (>= 6.0),
-Description: automatic NVIDIA GPU undervolting, overclocking and per-game tuning
+Description: NVIDIA tuning, experimental Radeon Auto-UV and per-game telemetry
  PenguinBurner tunes NVIDIA GPUs on Linux automatically. One Auto-UV scan
  sweeps the card under a managed headless Q2RTX benchmark plus a CUDA load,
  verifies stability and FPS per watt at single voltage/frequency bin precision,

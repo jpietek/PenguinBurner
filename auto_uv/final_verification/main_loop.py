@@ -26,6 +26,8 @@ from auto_uv.probes.stability_decision import (
     evaluate_stable_run,
 )
 from auto_uv.run.voltage_sweep_state import VoltageProbeOutcome
+from profiles.gpu_identity import normalized_gpu_identity
+from profiles.uv.profile_store import profile_id_from_archive_path
 from runtime.support.vf_curve_plan import apply_plan
 from stability.q2rtx.long_stability_config import (
     FINAL_CUDA_PULSE_OFF_S,
@@ -342,6 +344,8 @@ def run_final_verification_and_save(
         initial_probe=discovery_summary,
         probe_history=probe_history,
         final_probe=profile_metrics_probe,
+        profile_id=profile_id_from_archive_path(profile_path),
+        gpu_uuid=str(normalized_gpu_identity(gpu_identity).get("uuid") or ""),
     )
 
 

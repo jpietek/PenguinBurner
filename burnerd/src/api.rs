@@ -19,6 +19,7 @@ use crate::supervisor::{self, Supervisor};
 pub const PROTOCOL_MAJOR: u32 = 2;
 pub const PROTOCOL_MINOR: u32 = 0;
 pub const DAEMON_CAPABILITIES: &[&str] = &[
+    "amd-offset-scan-v1",
     "client-identity-v1",
     "deep-sleep-status-v1",
     "energy-savings-v1",
@@ -306,6 +307,7 @@ pub fn handle_request(sup: &Mutex<Supervisor>, payload: &Value) -> Result<Method
     }
 
     match method {
+        Some("amd_status") => crate::amd_rpc::status().map(MethodResult::Value),
         Some("status") => Ok(MethodResult::Status(Box::new(supervisor::status(sup)))),
         Some("stop_auto_uv_scan") => Ok(MethodResult::Stop(supervisor::stop_auto_uv_scan(sup))),
         Some("stop_profile_verification") => Ok(MethodResult::Stop(
@@ -435,7 +437,7 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "{{\"ok\":true,\"result\":{{\"state\":\"idle\",\"active_job\":null,\"version\":\"{}\",\"build\":\"{}\",\"protocol_major\":2,\"protocol_minor\":0,\"capabilities\":[\"client-identity-v1\",\"deep-sleep-status-v1\",\"energy-savings-v1\",\"game-runtime-v1\",\"launcher-sessions-v1\",\"gpu-capabilities-v1\",\"gpu-telemetry-v1\",\"gpu-vf-snapshot-v1\",\"gpu-writes-v1\",\"runtime-spec-v1\",\"scan-stream-v1\",\"verification-stream-v1\"]}}}}",
+                "{{\"ok\":true,\"result\":{{\"state\":\"idle\",\"active_job\":null,\"version\":\"{}\",\"build\":\"{}\",\"protocol_major\":2,\"protocol_minor\":0,\"capabilities\":[\"amd-offset-scan-v1\",\"client-identity-v1\",\"deep-sleep-status-v1\",\"energy-savings-v1\",\"game-runtime-v1\",\"launcher-sessions-v1\",\"gpu-capabilities-v1\",\"gpu-telemetry-v1\",\"gpu-vf-snapshot-v1\",\"gpu-writes-v1\",\"runtime-spec-v1\",\"scan-stream-v1\",\"verification-stream-v1\"]}}}}",
                 env!("CARGO_PKG_VERSION"),
                 env!("PENGUIN_BURNERD_BUILD_ID"),
             )

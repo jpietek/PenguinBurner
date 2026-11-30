@@ -47,6 +47,7 @@ from profiles.uv.profile_vf_curve import (
     profile_base_curve_points,
     profile_curve_plan,
 )
+from runtime.daemon_client import amd_status
 from runtime.daemon_commands import profile_verify_command, scan_command
 from runtime.profile_status import (
     penguin_burner_runtime_is_active,
@@ -80,6 +81,7 @@ from ui.features.tuning.gpu_selection import (
     gpu_choices_with_fallback,
     persist_runtime_gpu_index,
 )
+from ui.features.tuning.radeon_scan import RadeonScanDialog
 from ui.features.tuning.verify import stop_request_path as verify_stop_request_path
 from ui.features.tuning.verify import workload_label
 
@@ -225,6 +227,8 @@ class AutoUvPage(AutoUvView):
             self.engine.gpu_index = max(0, int(gpu_index))
         # Another page's command (Apply, Delete, ...) blocks a new scan.
         self.other_busy = False
+        self.radeon_dialog: RadeonScanDialog | None = None
+        self.has_nvidia: bool | None = None
         # The Silent fan curve choice the completion apply keeps; Profiles
         # wires its checkbox here, the persisted choice is the fallback.
         self.silent_fan_checked: Callable[[], bool] = silent_fan_curve_from_runtime_config
@@ -279,26 +283,41 @@ class AutoUvPage(AutoUvView):
             choices, selected = gpu_choices_with_fallback(selected_index=self.gpu_index)
         except Exception:  # noqa: BLE001 - the caption is informational
             choices, selected = [], self.gpu_index or 0
+        self.has_nvidia = bool(choices)
         name = next((c.name for c in choices if c.index == selected), "")
         self.gpu_caption.setText(f"GPU {selected} · {name}" if name else f"GPU {selected}")
-        self.gpu_caption.setVisible(True)
+        self.gpu_caption.setVisible(self.has_nvidia)
 
     def blocks_rebuild(self) -> bool:
         """A final-candidate choice is open: the window must stay as is."""
-        return self.engine.choice_open
+        return self.engine.choice_open or self.radeon_dialog is not None
 
     def set_other_busy(self, busy: bool) -> None:
         self.other_busy = bool(busy)
         self.refresh_view()
 
     def busy(self) -> bool:
-        return self.engine.busy()
+        return self.engine.busy() or bool(self.radeon_dialog and self.radeon_dialog.process is not None)
 
     # ---------- scan ----------
 
+    def open_radeon_scan(self, status):
+        dialog = RadeonScanDialog(self, status, has_nvidia=bool(self.has_nvidia))
+        dialog.nvidia_requested.connect(self.setup_nvidia_scan)
+        self.radeon_dialog = dialog
+        dialog.running_changed.connect(lambda _: self.refresh_view())
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.finished.connect(lambda _: setattr(self, "radeon_dialog", None))
+        dialog.open()
+
     def setup(self):
+        if self.radeon_dialog is not None:
+            self.radeon_dialog.raise_()
+            return
         if self.busy() or self.other_busy:
             return
+        if self.has_nvidia is None:
+            self.refresh_live_state()
         # The setup dialog reads GPU identity and limits through the daemon,
         # so the service must be installed or updated before it opens; the
         # scan streams through it, so a daemon without scan-stream-v1 lands
@@ -308,8 +327,27 @@ class AutoUvPage(AutoUvView):
             parent=self,
             log=self.engine.append,
             action_label="Setting up Auto-UV",
-            required_capabilities=("scan-stream-v1",),
+            required_capabilities=(("scan-stream-v1" if self.has_nvidia else "amd-offset-scan-v1"),),
         ):
+            return
+        self.refresh_live_state()  # The device list can change since the page was shown.
+        try:
+            status = amd_status()
+        except (OSError, RuntimeError, ValueError) as exc:
+            if not self.has_nvidia:
+                self.show_error("Radeon status unavailable", str(exc))
+                return
+            status = {}
+        if status.get("cards"):
+            self.open_radeon_scan(status)
+            return
+        if not self.has_nvidia:
+            self.show_error("No supported GPU found", "The daemon did not detect a Radeon or NVIDIA GPU.")
+            return
+        self.setup_nvidia_scan()
+
+    def setup_nvidia_scan(self):
+        if not self.has_nvidia or self.busy() or self.other_busy:
             return
         options = select_scan_tuning(
             QtCore=C, QtGui=G, QtWidgets=W, parent=self, gpu_index=self.gpu_index
@@ -339,6 +377,9 @@ class AutoUvPage(AutoUvView):
 
     def stop(self):
         engine = self.engine
+        if self.radeon_dialog and self.radeon_dialog.process is not None:
+            self.radeon_dialog.stop_scan()
+            return
         if engine.verify_controller.is_running():
             self.session.request_verification_stop()
             self.refresh_view()
@@ -427,6 +468,8 @@ class AutoUvPage(AutoUvView):
             "outcome": finish.outcome,
             "candidate_id": finish.candidate_id,
             "gpu_index": self.gpu_index,
+            "profile_id": finish.profile_id,
+            "gpu_uuid": finish.gpu_uuid,
         }
         # The daemon restores the exact runtime it suspended for the scan;
         # Profiles only reloads, and applies the new profile on completion.
@@ -443,7 +486,7 @@ class AutoUvPage(AutoUvView):
     ) -> bool:
         """Verify a saved profile. Profiles has already checked the GPU,
         asked for the duration and made sure the root service is ready."""
-        if self.busy():
+        if self.busy() or self.radeon_dialog is not None:
             return False
         engine = self.engine
         duration_s = max(1, int(duration_s))
@@ -580,6 +623,15 @@ class AutoUvPage(AutoUvView):
     def refresh_view(self) -> None:
         session = self.session
         busy = self.busy()
+        if self.radeon_dialog and self.radeon_dialog.process is not None:
+            detail = self.radeon_dialog.cards.currentText()
+            self.show_stage(
+                title="Radeon offset scan", tone="running", candidate="",
+                detail=detail, detail_tooltip=detail,
+            )
+            self.show_actions(busy=True, stopping=False, import_ready=False)
+            self.publish_status()
+            return
         idle = not busy and not session.stage and not self.engine.log_lines
         self.show_stage(
             title=IDLE_TITLE if idle else session.stage or "Idle",
@@ -621,7 +673,11 @@ class AutoUvPage(AutoUvView):
 
     def publish_status(self) -> None:
         session, busy = self.session, self.busy()
-        if busy:
+        if self.radeon_dialog and self.radeon_dialog.process is not None:
+            self.status_changed.emit(
+                {"running": "Radeon offset scan", "detail": self.radeon_dialog.cards.currentText()}
+            )
+        elif busy:
             verifying = self.engine.verify_controller.is_running()
             self.status_changed.emit(
                 {

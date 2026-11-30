@@ -9,6 +9,7 @@ import argparse
 
 from auto_uv.domain.user_options import AUTO_UV_DEFAULTS
 from auto_uv.scan_mode.auto_uv_mode import ADAPTIVE_TIER_MODES, AUTO_UV_MODES
+from cli.amd import add_amd_arguments
 from common.penguin_burner_paths import default_runtime_config_path
 from integrations.afterburner.policy import MAX_AFTERBURNER_MEM_OFFSET_MHZ
 from overlay.config import OVERLAY_DETAIL_IDS
@@ -29,7 +30,7 @@ def parse_arguments(argv):
         prog="penguin_burner.py",
         usage="penguin_burner.py [options]",
         description=(
-            "PenguinBurner: automatic NVIDIA GPU undervolting and overclocking.\n"
+            "PenguinBurner: NVIDIA tuning and experimental Radeon Auto-UV.\n"
             "Run Auto-UV scans, manage the saved Efficiency/Balanced/Performance\n"
             "profiles, drive the adaptive daemon runtime, and set up the Steam\n"
             "launch wrapper and in-game overlay."
@@ -38,6 +39,7 @@ def parse_arguments(argv):
     )
 
     auto_uv_group = parser.add_argument_group("Auto-UV")
+    add_amd_arguments(parser.add_argument_group("Experimental Radeon tuning"))
     steam_group = parser.add_argument_group("Steam overlay setup")
     overlay_group = parser.add_argument_group("In-game overlay control")
     daemon_group = parser.add_argument_group("Runtime and daemon essentials")

@@ -227,6 +227,7 @@ def install_latest_q2rtx(
     cache_dir: Path | None = None,
     show_progress: bool = True,
     progress_callback: DependencyProgressCallback | None = None,
+    clear_logs: bool = True,
 ) -> Q2RTXInstallResult:
     if show_progress:
         print("Q2RTX install: resolving latest PenguinBurner headless release...", flush=True)
@@ -252,7 +253,7 @@ def install_latest_q2rtx(
     resolved_cache_dir.mkdir(parents=True, exist_ok=True)
     claim_desktop_user_ownership(resolved_data_dir, include_parents=True)
     claim_desktop_user_ownership(resolved_cache_dir, include_parents=True)
-    removed_log_count = clear_q2rtx_stability_logs(show_progress=show_progress)
+    removed_log_count = clear_q2rtx_stability_logs(show_progress=show_progress) if clear_logs else 0
     if removed_log_count:
         _emit_dependency_progress(
             progress_callback,

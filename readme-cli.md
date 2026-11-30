@@ -2,6 +2,8 @@
   <img src="docs/assets/penguin-burner-logo.png" alt="PenguinBurner logo" width="160">
 </p>
 
+On the `0.9.0-amd` experimental branch, `pburn-cli --amd-status` reports Radeon capabilities, `--amd-plan [PCI-ADDRESS]` previews the trial settings, and `--amd-auto-uv [PCI-ADDRESS]` runs Efficiency. Use `--amd-profile performance` to scan higher core settings. On an RX 9070 XT, the scan raises the signed core clock offset. On supported desktop Navi 23 cards it raises the absolute clock ceiling and can also test memory with `--amd-vram-max` or `--amd-vram-boost-mhz N`. Both profiles require OpenCL and Q2RTX final checks. On eligible desktop RX 6600 XT cards, `--amd-profile five-zone` selects a separate experimental five-reference test for measured Efficiency and Performance recommendations. See the [Linux Radeon testing guide](docs/release-notes-0.9.0+amd.md).
+
 # PenguinBurner CLI
 
 PenguinBurner is an automatic NVIDIA GPU undervolting, overclocking, and

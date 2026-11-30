@@ -75,6 +75,8 @@ class ScanFinish:
     show_error: bool
     apply_profile: bool
     candidate_id: str
+    profile_id: str
+    gpu_uuid: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +194,8 @@ class ScanSession:
             show_error=failed and not self.aborted,
             apply_profile=outcome == "complete",
             candidate_id=self.last_candidate_id,
+            profile_id=str((self.final_result or {}).get("profile_id") or ""),
+            gpu_uuid=str((self.final_result or {}).get("gpu_uuid") or ""),
         )
         self.final_result = None
         self.discarded = self.aborted = False

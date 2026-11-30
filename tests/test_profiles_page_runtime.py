@@ -204,6 +204,7 @@ def test_apply_sends_the_daemon_intent_with_boot_and_fan(source, backend):
     assert (label, kind) == ("Apply selected profile", "daemonize")
     assert applied_intent(command) == {
         "gpu_index": 0,
+        "gpu_uuid": GPU_A,
         "persist_on_startup": True,
         "profile_selector": "bal",
         "silent_fan_curve": True,
@@ -219,6 +220,16 @@ def test_apply_session_only_sends_clear_boot(source, backend):
     intent = applied_intent(source.runner.started[0][2])
     assert intent["persist_on_startup"] is False and intent["silent_fan_curve"] is False
     assert ("sync_fan", "perf") not in backend.calls
+
+
+def test_foreign_apply_does_not_sync_a_fan_curve_or_start_runtime(source, backend):
+    backend.gpus.append(GpuChoice(index=0, name="Radeon", uuid="AMD-rx"))
+    source.refresh()
+    results = []
+    source.apply_profile("bal", "AMD-rx", silent_fan=True, persist_on_startup=True, done=results.append)
+    assert not source.runner.started
+    assert results == [CommandResult(False, OTHER_GPU_PROFILE)]
+    assert ("sync_fan", "bal") not in backend.calls
 
 
 def test_apply_refuses_without_a_runtime_fan_curve(source, backend):
@@ -238,10 +249,10 @@ def test_apply_binds_a_legacy_profile_first(source, backend, monkeypatch, tmp_pa
     monkeypatch.setattr(
         source_mod,
         "bind_legacy_profile_to_gpu",
-        lambda profile, index: bound.append((profile["profile_id"], index)),
+        lambda profile, index, *, expected_uuid: bound.append((profile["profile_id"], index, expected_uuid)),
     )
     source.apply_profile("old", GPU_A, silent_fan=False, persist_on_startup=False, done=lambda r: None)
-    assert bound == [("old", 0)]
+    assert bound == [("old", 0, GPU_A)]
     assert applied_intent(source.runner.started[0][2])["profile_selector"] == "old"
 
 

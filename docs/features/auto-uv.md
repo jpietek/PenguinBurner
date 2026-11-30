@@ -1,5 +1,7 @@
 # Automatic Tuning (Auto-UV)
 
+On the `0.9.0-amd` experimental branch, `pburn-cli --amd-status` reports Radeon capabilities, `--amd-plan [PCI-ADDRESS]` previews the trial settings, and `--amd-auto-uv [PCI-ADDRESS]` runs Efficiency. Use `--amd-profile performance` to scan higher core settings. On an RX 9070 XT, the scan raises the signed core clock offset. On supported desktop Navi 23 cards it raises the absolute clock ceiling and can also test memory with `--amd-vram-max` or `--amd-vram-boost-mhz N`. Both profiles require OpenCL and Q2RTX final checks. On eligible desktop RX 6600 XT cards, `--amd-profile five-zone` selects a separate experimental five-reference test for measured Efficiency and Performance recommendations. See the [Linux Radeon testing guide](../release-notes-0.9.0+amd.md).
+
 Auto-UV tests your GPU with Q2RTX and CUDA, finds stable voltage/frequency
 settings, and saves verified profiles. Choose one tier or **All tiers** for
 an Efficiency, Balanced, and Performance set.
@@ -148,6 +150,10 @@ verification ends that operation. See [recovery details](auto-uv-recovery.md)
 for crash recovery, saved checkpoints, and deliberate resets.
 
 ## After the scan
+
+The native Auto UV page uses the saved profile ID and the scanned GPU's UUID
+when it opens Profiles or applies the result. If the card has disappeared or
+the saved profile belongs to another GPU, the page skips automatic apply.
 
 Use **Profiles → Apply** to select a saved curve. Enable **Apply on startup**
 before applying to save it for boot; enable **Silent fan curve** for quieter

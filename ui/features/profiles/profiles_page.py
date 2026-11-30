@@ -508,15 +508,16 @@ class ProfilesPage(W.QWidget):
         if changed:
             self.target_gpu_changed.emit(-1 if target.index is None else target.index)
 
-    def set_target_gpu(self, index: int | None) -> None:
-        """Choose the target GPU by index (None = Choose target GPU…)."""
-        uuid = ""
-        for gpu in self.target.gpus:
-            if gpu.index == index:
-                uuid = gpu.uuid
-        combo_index = self.target_combo.findData(uuid)
-        if combo_index >= 0:
-            self.target_combo.setCurrentIndex(combo_index)
+    def set_target_gpu(self, index: int | None, *, gpu_uuid: str = "") -> bool:
+        """Select the scan's card. An index alone must resolve unambiguously."""
+        gpu = self.target.find_gpu(index, gpu_uuid)
+        if gpu is None:
+            return False
+        combo_index = self.target_combo.findData(gpu.uuid)
+        if combo_index < 0:
+            return False
+        self.target_combo.setCurrentIndex(combo_index)
+        return self.target.uuid == gpu.uuid
 
     def _target_combo_changed(self, _index: int) -> None:
         uuid = str(self.target_combo.currentData() or "")

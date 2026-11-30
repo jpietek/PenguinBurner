@@ -16,7 +16,9 @@ from auto_uv.main_loop import (
 from auto_uv.persistence.auto_uv_persisted_json_files import clear_auto_uv_stop_request
 from cli.final_choice_text import handle_cli_final_choice_request
 from common.penguin_burner_errors import NvmlError
+from drivers.nvidia.daemon_gpu import DaemonGpuClient
 from overlay.config import STEAM_LAUNCH_OPTION
+from profiles.gpu_identity import profile_gpu_uuid
 from profiles.uv.profile_store import read_auto_uv_profiles
 from profiles.uv.profile_tiers import (
     available_adaptive_tiers,
@@ -46,6 +48,7 @@ class AutoUvForegroundDependencies:
     apply_runtime_intent: Callable = apply_runtime_intent
     runtime_intent_from_argv: Callable = runtime_intent_from_argv
     read_auto_uv_profiles: Callable = read_auto_uv_profiles
+    discover_gpu_identities: Callable = DaemonGpuClient.discover_identities
     resolve_profile_tier_profiles: Callable = resolve_profile_tier_profiles
     available_adaptive_tiers: Callable = available_adaptive_tiers
     profile_tier_label: Callable = profile_tier_label
@@ -188,7 +191,8 @@ def maybe_prompt_post_scan_runtime_actions(
     runtime_argv = ["--auto-uv-profile", selector]
     mode_label = f"single profile {selector}"
 
-    adaptive_tiers = _available_adaptive_tier_labels(deps)
+    gpu_uuid = str(getattr(result, "gpu_uuid", "") or "")
+    adaptive_tiers = _available_adaptive_tier_labels(deps, gpu_uuid)
     if adaptive_tiers:
         deps.log(
             "Adaptive Auto-UV is also available from saved verified tiers: "
@@ -213,6 +217,7 @@ def maybe_prompt_post_scan_runtime_actions(
     ):
         _run_optional_runtime_action(
             persist_on_startup=False,
+            gpu_uuid=gpu_uuid,
             runtime_argv=runtime_argv,
             deps=deps,
         )
@@ -223,6 +228,7 @@ def maybe_prompt_post_scan_runtime_actions(
     ):
         _run_optional_runtime_action(
             persist_on_startup=True,
+            gpu_uuid=gpu_uuid,
             runtime_argv=runtime_argv,
             deps=deps,
         )
@@ -231,6 +237,8 @@ def maybe_prompt_post_scan_runtime_actions(
 
 
 def auto_uv_result_profile_selector(result) -> str:
+    if profile_id := getattr(result, "profile_id", ""):
+        return str(profile_id)
     try:
         voltage_mv = int(result.final_voltage_mv)
         clock_mhz = int(result.lock_clock_mhz)
@@ -241,10 +249,19 @@ def auto_uv_result_profile_selector(result) -> str:
     return f"{voltage_mv}mv-{clock_mhz}mhz"
 
 
-def _available_adaptive_tier_labels(deps: AutoUvForegroundDependencies) -> list[str]:
+def _available_adaptive_tier_labels(deps: AutoUvForegroundDependencies, gpu_uuid: str) -> list[str]:
     try:
         profiles = deps.read_auto_uv_profiles()
-        resolved = deps.resolve_profile_tier_profiles(profiles)
+        include_legacy = False
+        if gpu_uuid and any(not profile_gpu_uuid(p) for p in profiles):
+            try:
+                cards = deps.discover_gpu_identities()
+                include_legacy = len(cards) == 1 and cards[0].uuid.casefold() == gpu_uuid.casefold()
+            except RuntimeError as exc:
+                deps.log(f"Could not check legacy profile eligibility: {exc}")
+        resolved = deps.resolve_profile_tier_profiles(
+            profiles, gpu_uuid=gpu_uuid, include_legacy_profiles=include_legacy
+        )
         tiers = deps.available_adaptive_tiers(resolved)
     except Exception as exc:  # noqa: BLE001
         deps.log(f"Adaptive Auto-UV availability check failed: {exc}")
@@ -261,10 +278,13 @@ def _run_optional_runtime_action(
     *,
     persist_on_startup: bool,
     runtime_argv: list[str],
+    gpu_uuid: str = "",
     deps: AutoUvForegroundDependencies,
 ) -> None:
     try:
         intent = deps.runtime_intent_from_argv(runtime_argv)
+        if gpu_uuid:
+            intent["gpu_uuid"] = gpu_uuid
         deps.apply_runtime_intent(
             intent,
             persist_on_startup=bool(persist_on_startup),
@@ -288,6 +308,8 @@ def emit_auto_uv_final_result(
     deps.emit_json_event(
         bool(json_events),
         "final_result",
+        profile_id=getattr(result, "profile_id", ""),
+        gpu_uuid=getattr(result, "gpu_uuid", ""),
         voltage_mv=int(result.final_voltage_mv),
         clock_mhz=int(result.lock_clock_mhz),
         power_w=result.final_power_w,

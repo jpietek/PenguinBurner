@@ -7,7 +7,11 @@ from pathlib import Path
 
 from common.atomic_write import atomic_write_json
 from common.penguin_burner_paths import default_user_config_dir
-from profiles.gpu_identity import profile_gpu_uuid
+from profiles.gpu_identity import (
+    GPU_COMPATIBILITY_LEGACY,
+    profile_gpu_compatibility,
+    profile_gpu_uuid,
+)
 
 PROFILE_TIER_EFFICIENCY = "efficiency"
 PROFILE_TIER_BALANCED = "balanced"
@@ -388,7 +392,10 @@ def resolve_profile_tier_profiles(
         and (
             not selected_gpu_uuid
             or profile_gpu_uuid(profile).casefold() == selected_gpu_uuid.casefold()
-            or (include_legacy_profiles and not profile_gpu_uuid(profile))
+            or (
+                include_legacy_profiles
+                and profile_gpu_compatibility(profile, selected_gpu_uuid) == GPU_COMPATIBILITY_LEGACY
+            )
         )
     ]
     visible_profiles.sort(key=_profile_sort_time, reverse=True)

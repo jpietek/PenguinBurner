@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import struct
+import subprocess
 import sys
 import tarfile
 import tomllib
@@ -508,8 +508,10 @@ def test_flatpak_startup_repairs_existing_managed_files_without_steam(
 
 
 def test_flatpak_wrapper_installer_registers_user_vulkan_layer(tmp_path) -> None:
-    from common.flatpak_wrappers import install_vulkan_layer_manifest
-    from common.flatpak_wrappers import uninstall_vulkan_layer_manifest
+    from common.flatpak_wrappers import (
+        install_vulkan_layer_manifest,
+        uninstall_vulkan_layer_manifest,
+    )
 
     layer_dir = (
         tmp_path
@@ -1064,6 +1066,7 @@ def test_pypi_summary_matches_readme_positioning() -> None:
     assert summary.startswith(
         "Automatic NVIDIA GPU undervolting, overclocking, and per-game tuning"
     )
+    assert "experimental Radeon" in summary
     assert "three verified tiers" in summary
     assert "Steam, Lutris, Heroic and Faugus" in summary
     assert "frame latency estimates" in summary
@@ -1083,16 +1086,14 @@ def test_native_package_descriptions_cover_readme_headline_features() -> None:
         "packaging/flatpak/io.github.jpietek.PenguinBurner.metainfo.xml"
     ).read_text(encoding="utf-8")
 
-    short_summary = "NVIDIA GPU undervolting, overclocking"
-    assert f"Summary:        Automatic {short_summary}, and per-game tuning" in rpm_spec
-    assert f"Description: automatic {short_summary} and per-game tuning" in debian_control
-    assert (
-        f"<summary>Automatic {short_summary} and per-game tuning</summary>" in metainfo
-    )
+    short_summary = "NVIDIA tuning, experimental Radeon Auto-UV and per-game telemetry"
+    assert f"Summary:        {short_summary}" in rpm_spec
+    assert f"Description: {short_summary}" in debian_control
+    assert f"<summary>{short_summary}</summary>" in metainfo
     # pacman has no long-description field, so pkgdesc is the whole AUR blurb;
     # namcap wants it under 80 characters.
     pkgdesc = arch_pkgbuild.split("pkgdesc='", 1)[1].split("'", 1)[0]
-    assert pkgdesc == f"Automatic {short_summary} and adaptive per-game tuning"
+    assert pkgdesc == short_summary
     assert len(pkgdesc) < 80
 
     for blurb in (rpm_spec, debian_control, metainfo):

@@ -14,7 +14,12 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from profiles.gpu_identity import profile_gpu_label, profile_gpu_uuid
+from profiles.gpu_identity import (
+    GPU_COMPATIBILITY_MISMATCH,
+    profile_gpu_compatibility,
+    profile_gpu_label,
+    profile_gpu_uuid,
+)
 from profiles.uv.memory_offset_edit import editable_memory_offset_from_profile
 from profiles.uv.profile_presentation import (
     PROFILE_COLUMNS,
@@ -173,6 +178,14 @@ class Target:
     def single_gpu(self) -> bool:
         return len(self.gpus) == 1
 
+    def find_gpu(self, index: int | None, uuid: str = "") -> GpuTarget | None:
+        """An explicit UUID is authoritative. Older workers supply an index."""
+        if uuid:
+            matches = [g for g in self.gpus if g.uuid.casefold() == uuid.casefold()]
+        else:
+            matches = [g for g in self.gpus if index is None or g.index == index]
+        return matches[0] if len(matches) == 1 else None
+
     @property
     def gpu(self) -> GpuTarget | None:
         key = self.uuid.casefold()
@@ -195,7 +208,8 @@ def resolve_target(
     preferred_index: int | None = None,
 ) -> Target:
     """One GPU targets itself; with two or more, a preferred index (the
-    window's --gpu-index or the last choice) wins, then the previous choice.
+    window's --gpu-index or the last choice) sets the initial target.
+    Refreshes retain a selected physical GPU even after its index changes.
 
     Targeting needs stable identities: GPUs without a UUID are dropped, and
     when discovery produced none at all, the first GPU still targets itself
@@ -204,20 +218,19 @@ def resolve_target(
     choices = tuple(g for g in listed if g.uuid.strip()) or tuple(listed[:1])
     if len(choices) == 1:
         return Target(choices, choices[0].uuid)
+    if previous_uuid:
+        keep = next((g for g in choices if g.uuid.casefold() == previous_uuid.casefold()), None)
+        return Target(choices, keep.uuid if keep else "")
     if preferred_index is not None:
-        match = next((g for g in choices if g.index == preferred_index), None)
-        if match is not None:
-            return Target(choices, match.uuid)
-    keep = next(
-        (g for g in choices if g.uuid.casefold() == previous_uuid.casefold()), None
-    )
-    return Target(choices, keep.uuid if keep else "")
+        matches = [g for g in choices if g.index == preferred_index]
+        if len(matches) == 1:
+            return Target(choices, matches[0].uuid)
+    return Target(choices)
 
 
 def row_visible(profile: dict, target: Target) -> bool:
-    """Rows bound to another GPU hide behind the target (legacy rows stay)."""
-    profile_uuid = profile_gpu_uuid(profile).casefold()
-    return not (target.uuid and profile_uuid and profile_uuid != target.uuid.casefold())
+    """Show profiles eligible for this GPU, including compatible legacy rows."""
+    return profile_gpu_compatibility(profile, target.uuid) != GPU_COMPATIBILITY_MISMATCH
 
 
 def visible_profiles(profiles: Iterable[dict], target: Target) -> list[dict]:

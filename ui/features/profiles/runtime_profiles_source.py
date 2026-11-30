@@ -46,9 +46,11 @@ from profiles.uv.profile_fan_curve import (
 )
 from profiles.uv.profile_rules import (
     NO_SILENT_FAN_CURVE,
+    OTHER_GPU_PROFILE,
     defaults_restored_after_status,
     legacy_profile_needs_binding,
     profile_for_selector,
+    profile_matches_gpu_target,
     silent_fan_checked_on_load,
 )
 from profiles.uv.profile_store import (
@@ -383,6 +385,11 @@ class RuntimeProfilesSource(C.QObject):
         if profile is None or gpu is None:
             done(CommandResult(False, "The profile or its GPU is no longer available."))
             return
+        if not profile_matches_gpu_target(
+            profile, gpu.uuid, target_chosen=True, single_gpu=len(self._gpus) == 1
+        ):
+            done(CommandResult(False, OTHER_GPU_PROFILE))
+            return
         # The runtime service reads this shared artifact when the silent fan
         # curve is on; the write is durable.
         if silent_fan and not sync_profile_fan_payload(profile):
@@ -390,7 +397,7 @@ class RuntimeProfilesSource(C.QObject):
             return
         if legacy_profile_needs_binding(profile, gpu.uuid):
             try:
-                bind_legacy_profile_to_gpu(profile, gpu.index)
+                bind_legacy_profile_to_gpu(profile, gpu.index, expected_uuid=gpu.uuid)
             except Exception as exc:  # noqa: BLE001 - reported, nothing applied
                 done(
                     CommandResult(
@@ -404,6 +411,7 @@ class RuntimeProfilesSource(C.QObject):
             profile_selector=profile_id,
             silent_fan_curve=bool(silent_fan),
             gpu_index=gpu.index,
+            gpu_uuid=gpu.uuid,
             persist_on_startup=bool(persist_on_startup),
         )
         silent_fan_curve_to_runtime_config(bool(silent_fan))
@@ -431,6 +439,7 @@ class RuntimeProfilesSource(C.QObject):
             profile_selector=STOCK_PROFILE_SELECTOR,
             silent_fan_curve=bool(silent_fan),
             gpu_index=gpu.index,
+            gpu_uuid=gpu.uuid,
             persist_on_startup=True,
         )
 

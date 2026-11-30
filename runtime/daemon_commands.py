@@ -307,6 +307,7 @@ def runtime_profile_command(
     silent_fan_curve: bool = False,
     adaptive_auto_uv: bool = False,
     gpu_index: int | None = None,
+    gpu_uuid: str = "",
     persist_on_startup: bool,
 ) -> list[str]:
     # Apply always targets the already-root daemon. Boot persistence follows
@@ -321,6 +322,7 @@ def runtime_profile_command(
         "silent_fan_curve": bool(silent_fan_curve),
         "adaptive_auto_uv": bool(adaptive_auto_uv),
         "gpu_index": None if gpu_index is None else max(0, int(gpu_index)),
+        **({"gpu_uuid": gpu_uuid} if gpu_uuid else {}),
     }
     return [
         sys.executable,

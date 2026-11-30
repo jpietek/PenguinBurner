@@ -42,6 +42,8 @@ def test_auto_uv_voltage_scan_wires_json_events_and_final_result() -> None:
         kwargs["event_callback"]("probe_progress", {"candidate_voltage_mv": 900})
         return SimpleNamespace(
             final_voltage_mv=875,
+            profile_id="saved-875",
+            gpu_uuid="GPU-scan",
             lock_clock_mhz=2700,
             final_power_w=210.5,
             final_temperature_c=61.0,
@@ -84,6 +86,8 @@ def test_auto_uv_voltage_scan_wires_json_events_and_final_result() -> None:
         True,
         "final_result",
         {
+            "profile_id": "saved-875",
+            "gpu_uuid": "GPU-scan",
             "voltage_mv": 875,
             "clock_mhz": 2700,
             "power_w": 210.5,
@@ -154,6 +158,8 @@ def test_auto_uv_voltage_scan_handles_interactive_final_choice_request(tmp_path)
         assert response["final_verification_duration_s"] == 600
         return SimpleNamespace(
             final_voltage_mv=895,
+            profile_id="saved-895",
+            gpu_uuid="GPU-scan",
             lock_clock_mhz=2925,
             final_power_w=225.0,
             final_temperature_c=62.0,
@@ -288,6 +294,8 @@ def test_auto_uv_foreground_command_prompts_to_start_and_install_single_profile(
         return SimpleNamespace(
             success=True,
             final_voltage_mv=850,
+            profile_id="saved-850",
+            gpu_uuid="GPU-scan",
             lock_clock_mhz=2762,
             final_power_w=278.8,
             final_temperature_c=65.8,
@@ -322,13 +330,14 @@ def test_auto_uv_foreground_command_prompts_to_start_and_install_single_profile(
     )
 
     assert prompts == [
-        ("Start PenguinBurner runtime now with single profile 850mv-2762mhz?", True),
-        ("Persist single profile 850mv-2762mhz for startup?", False),
+        ("Start PenguinBurner runtime now with single profile saved-850?", True),
+        ("Persist single profile saved-850 for startup?", False),
     ]
     assert applied == [
         (
             {
-                "profile_selector": "850mv-2762mhz",
+                "profile_selector": "saved-850",
+                "gpu_uuid": "GPU-scan",
                 "silent_fan_curve": False,
                 "adaptive_auto_uv": False,
                 "adaptive_target_fps": None,
@@ -339,7 +348,8 @@ def test_auto_uv_foreground_command_prompts_to_start_and_install_single_profile(
         ),
         (
             {
-                "profile_selector": "850mv-2762mhz",
+                "profile_selector": "saved-850",
+                "gpu_uuid": "GPU-scan",
                 "silent_fan_curve": False,
                 "adaptive_auto_uv": False,
                 "adaptive_target_fps": None,
@@ -365,6 +375,8 @@ def test_auto_uv_foreground_command_offers_optional_adaptive_when_two_tiers_exis
         return SimpleNamespace(
             success=True,
             final_voltage_mv=900,
+            profile_id="",
+            gpu_uuid="",
             lock_clock_mhz=2800,
             final_power_w=None,
             final_temperature_c=None,
@@ -391,7 +403,7 @@ def test_auto_uv_foreground_command_offers_optional_adaptive_when_two_tiers_exis
             build_stability_config=lambda *_args, **_kwargs: object(),
             run_voltage_frequency_undervolt_main_loop=fake_runner,
             read_auto_uv_profiles=lambda: [{"profile_id": "eff"}, {"profile_id": "perf"}],
-            resolve_profile_tier_profiles=lambda profiles: {
+            resolve_profile_tier_profiles=lambda profiles, **_: {
                 "efficiency": profiles[0],
                 "balanced": None,
                 "performance": profiles[1],
@@ -461,7 +473,7 @@ def test_auto_uv_foreground_command_offers_optional_adaptive_when_one_tier_exist
             build_stability_config=lambda *_args, **_kwargs: object(),
             run_voltage_frequency_undervolt_main_loop=fake_runner,
             read_auto_uv_profiles=lambda: [{"profile_id": "bal"}],
-            resolve_profile_tier_profiles=lambda profiles: {"balanced": profiles[0]},
+            resolve_profile_tier_profiles=lambda profiles, **_: {"balanced": profiles[0]},
             available_adaptive_tiers=lambda _resolved: ["balanced"],
             profile_tier_label=lambda tier: str(tier).title(),
             apply_runtime_intent=lambda intent, **kwargs: applied.append(

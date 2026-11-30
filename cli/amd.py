@@ -1,0 +1,389 @@
+"""Experimental Radeon status, scan preview and foreground Auto-UV commands."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import platform
+import signal
+from contextlib import nullcontext
+from dataclasses import asdict
+
+from auto_uv import amd_sweep
+from runtime.daemon_client import amd_release_offset, amd_set_offset, amd_status
+from runtime.support.amd_scan_diagnostics import amd_scan_diagnostics
+from stability.amd_opencl import check_amd_opencl
+from stability.q2rtx.radeon import benchmark_amd_q2rtx, check_amd_q2rtx
+
+
+def add_amd_arguments(parser):
+    actions = parser.add_mutually_exclusive_group()
+    actions.add_argument(
+        "--amd-status",
+        action="store_true",
+        help="List Radeon cards and driver controls as JSON.",
+    )
+    for flag, help_text in [
+        (
+            "--amd-plan",
+            "Preview the offset sequence and final checks without changing any settings.",
+        ),
+        (
+            "--amd-auto-uv",
+            "Test one Radeon with OpenCL and Q2RTX and restore its starting settings.",
+        ),
+    ]:
+        actions.add_argument(
+            flag,
+            nargs="?",
+            const="",
+            metavar="PCI-ADDRESS",
+            help=f"{help_text} PCI address is optional for a single Radeon.",
+        )
+    parser.add_argument(
+        "--amd-step-mv",
+        choices=amd_sweep.STEP_OPTIONS_MV,
+        type=int,
+        help="Voltage step in mV (desktop Navi 23 fallback defaults to 5, other cards to 10).",
+    )
+    parser.add_argument(
+        "--amd-floor-mv",
+        type=int,
+        metavar="NEGATIVE-MV",
+        help="Lowest offset to try, within the card's experimental scan limits.",
+    )
+    parser.add_argument(
+        "--amd-core-boost-mhz",
+        type=int,
+        metavar="MHZ",
+        help="Additional MHz above the starting core setting: a Navi 23 ceiling or a supported RDNA4 signed offset.",
+    )
+    parser.add_argument(
+        "--amd-profile",
+        choices=("efficiency", "performance", "five-zone"),
+        help="Efficiency lowers the global offset. Performance also scans higher clocks. Five-zone tests RX 6600 XT calibration references.",
+    )
+    memory = parser.add_mutually_exclusive_group()
+    memory.add_argument(
+        "--amd-vram-boost-mhz",
+        type=int,
+        metavar="MHZ",
+        help="Performance VRAM sweep upper bound in driver MCLK MHz.",
+    )
+    memory.add_argument(
+        "--amd-vram-max",
+        action="store_true",
+        help="Sweep VRAM up to the board's reported limit after testing the core.",
+    )
+    parser.add_argument(
+        "--amd-verify",
+        choices=("both",),
+        help="Final verification requires both OpenCL and Q2RTX.",
+    )
+
+
+def _selected_card(status, pci_bus_id):
+    cards = status["cards"]
+    if not pci_bus_id:
+        if len(cards) == 1:
+            return cards[0]
+        raise RuntimeError(
+            "Specify a full PCI address from --amd-status."
+            if cards
+            else "No Radeon cards found."
+        )
+    for card in cards:
+        if card["pci_bus_id"] == pci_bus_id:
+            return card
+    raise RuntimeError(
+        f"Card {pci_bus_id!r} not present. Check pburn-cli --amd-status."
+    )
+
+
+def dispatch_amd(argv):
+    parser = argparse.ArgumentParser(prog="pburn-cli", allow_abbrev=False)
+    add_amd_arguments(parser)
+    args = parser.parse_args(argv)
+    if args.amd_plan is None and args.amd_auto_uv is None:
+        if (
+            not args.amd_status
+            or args.amd_vram_max
+            or any(
+                v is not None
+                for v in (
+                    args.amd_step_mv,
+                    args.amd_floor_mv,
+                    args.amd_core_boost_mhz,
+                    args.amd_verify,
+                    args.amd_profile,
+                    args.amd_vram_boost_mhz,
+                )
+            )
+        ):
+            parser.error("scan options require --amd-plan or --amd-auto-uv")
+        status = amd_status()
+        cards = [
+            {k: v for k, v in card.items() if k != "board_id"}
+            for card in status["cards"]
+        ]
+        print(json.dumps({**status, "cards": cards}, indent=2), flush=True)
+        return 0
+
+    with (
+        nullcontext(None) if args.amd_plan is not None else amd_scan_diagnostics()
+    ) as diag:
+        return _run(args, diag)
+
+
+def _run(args, diag):
+    address = args.amd_plan if args.amd_plan is not None else args.amd_auto_uv
+    if diag:
+        diag.log(
+            f"Linux {platform.release()}; selecting Radeon {address or '(automatic)'}"
+        )
+    status = amd_status()
+    card = _selected_card(status, address.lower())
+    pci = card["pci_bus_id"]
+    if diag:
+        public = {key: value for key, value in card.items() if key != "board_id"}
+        diag.log(
+            f"Detected {len(status['cards'])} Radeon device(s); LACT active={status.get('lact_active')}; selected {json.dumps(public)}"
+        )
+    if args.amd_profile == "five-zone":
+        from cli.amd_references import run_reference_command
+        if any(value is not None for value in (args.amd_step_mv, args.amd_floor_mv, args.amd_core_boost_mhz, args.amd_vram_boost_mhz)) or args.amd_vram_max:
+            raise ValueError("Five-zone uses only reference-voltage trials. Remove global offset and clock options.")
+        return run_reference_command(card, diag, lact_active=status.get("lact_active", False))
+    profile = args.amd_profile or (
+        "performance"
+        if args.amd_core_boost_mhz or args.amd_vram_boost_mhz or args.amd_vram_max
+        else "efficiency"
+    )
+    performance = profile == "performance"
+    step = args.amd_step_mv or amd_sweep.default_step_mv(card)
+    clock_key = amd_sweep.core_clock_key(card)
+    signed_core = clock_key == "sclk_offset_mhz"
+    baseline_clock = card.get(clock_key)
+    baseline_memory = card.get("mclk_max_mhz")
+
+    core_room = amd_sweep.clock_headroom(card, "sclk")
+    memory_room = amd_sweep.clock_headroom(card, "mclk")
+    boost = args.amd_core_boost_mhz
+    if boost is None:
+        boost = core_room if performance else 0
+    memory_boost = memory_room if args.amd_vram_max else (args.amd_vram_boost_mhz or 0)
+    if signed_core and (args.amd_vram_boost_mhz is not None or args.amd_vram_max):
+        raise ValueError("VRAM tuning is unavailable for the signed RDNA4 core control.")
+    if args.amd_profile == "efficiency" and (
+        args.amd_core_boost_mhz is not None or args.amd_vram_boost_mhz is not None or args.amd_vram_max
+    ):
+        raise ValueError("Choose Performance to raise core or VRAM clocks.")
+    if performance and (boost <= 0 or boost > core_room):
+        raise ValueError(
+            f"Performance requires positive core headroom; available increase is 0 to +{core_room} MHz."
+        )
+    if (
+        memory_boost < 0
+        or memory_boost > memory_room
+        or (args.amd_vram_max and not memory_room)
+    ):
+        raise ValueError(f"Available VRAM increase is 0 to +{memory_room} driver MHz.")
+    target = amd_sweep.clock_target_mhz(card, boost)
+    memory_target = baseline_memory + memory_boost if memory_boost else None
+    offsets = amd_sweep.preview_offsets(card, step, args.amd_floor_mv, mode=profile)
+    original = card["offset_mv"]
+    limits = (card["min_offset_mv"], card["max_offset_mv"])
+    if original is None or not limits[0] <= original <= limits[1]:
+        raise RuntimeError("The driver did not report a restorable starting offset.")
+    cores = amd_sweep.clock_rungs(baseline_clock, target) if target is not None else ()
+    memories = (
+        amd_sweep.clock_rungs(baseline_memory, memory_target)
+        if memory_target is not None
+        else ()
+    )
+    plan = [
+        f"{profile.title()} · {card.get('name') or 'Radeon'} ({pci}), starting offset {original:+d} mV.",
+        amd_sweep.describe_offsets(
+            offsets, clock_rung_count=len(cores), memory_rung_count=len(memories), signed_core=signed_core
+        ),
+        "Voltage bounds omitted by the driver; the desktop Navi 23 test cutoff is -30 mV."
+        if card.get("offset_range_source") == "navi23-experimental"
+        else "Scan limited by driver and software bounds.",
+        (f"Signed core offset {baseline_clock:+d} → {target:+d} MHz (+{boost} MHz)." if signed_core
+         else f"Core ceiling {baseline_clock} → {target} MHz (+{boost} MHz).")
+        if target is not None
+        else ("Signed core offset unchanged." if signed_core else "Core ceiling unchanged."),
+        f"Driver core headroom +{core_room} MHz; VRAM headroom +{memory_room} driver MHz.",
+        f"VRAM ceiling {baseline_memory} → {memory_target} MHz."
+        if memories
+        else "VRAM ceiling unchanged.",
+        "Final verification requires OpenCL and Q2RTX on the selected Radeon.",
+    ]
+    if diag is None:
+        print("\n".join(plan), flush=True)
+        return 0
+    for line in plan:
+        diag.log(line)
+    expected = {"offset_mv": original}
+    if performance:
+        expected[clock_key] = baseline_clock
+    if memory_target is not None:
+        expected["mclk_max_mhz"] = baseline_memory
+    starting = expected.copy()
+
+    def live_card():
+        current = _selected_card(amd_status(), pci)
+        if current.get("board_id") != card["board_id"]:
+            raise RuntimeError(f"The Radeon board at {pci} changed during the scan.")
+        return current
+
+    def read_offset():
+        current = live_card()
+        values = {k: current.get(k) for k in expected}
+        diag.log(f"Daemon readback {values}")
+        for key in (clock_key, "mclk_max_mhz"):
+            if key in expected and values[key] != expected[key]:
+                raise RuntimeError(
+                    f"{key} on {pci} changed during the scan; expected {expected[key]}, read {values[key]}."
+                )
+        return current["offset_mv"]
+
+    write_failed = False
+    released = False
+    restored = {}
+
+    def release():
+        nonlocal released, restored
+        diag.log(f"Releasing the daemon lease; expected restoration {starting}")
+        reply = amd_release_offset(pci)
+        released = True
+        restored = {k: reply.get(k) for k in starting}
+        diag.log(f"Daemon release readback {restored}")
+        if starting != restored:
+            raise RuntimeError(
+                f"Could not confirm restoration of the original Radeon settings on {pci}."
+            )
+        expected.update(starting)
+
+    def set_settings(offset, core, memory):
+        nonlocal write_failed
+        settings = {"offset_mv": offset}
+        kwargs = {"expected_offset_mv": expected["offset_mv"]}
+        for key, value in ((clock_key, core), ("mclk_max_mhz", memory)):
+            if key in expected:
+                kwargs["target_" + key] = settings[key] = value
+                kwargs["expected_" + key] = expected[key]
+        diag.log(f"Daemon request {settings}; expected current {expected}")
+        # Until the reply has been checked, a failed or interrupted write may
+        # have staged only part of the tuple. The daemon owns that rollback.
+        write_failed = True
+        reply = amd_set_offset(pci, offset, **kwargs)
+        actual = {k: reply.get(k) for k in settings}
+        diag.log(f"Daemon applied {actual}")
+        if settings != actual:
+            raise RuntimeError(
+                f"Radeon readback differs from requested settings on {pci}."
+            )
+        expected.update(settings)
+        write_failed = False
+
+    def restore(offset):
+        if write_failed:
+            release()
+            return
+        current = live_card()
+        if all(current.get(k) == v for k, v in starting.items()):
+            expected.update(starting)
+            diag.log(f"Starting settings already restored {starting}")
+        else:
+            set_settings(offset, baseline_clock, baseline_memory)
+
+    def interrupt(_signum, _frame):
+        raise KeyboardInterrupt
+
+    with diag.monitor(pci):
+        old_handler = signal.signal(signal.SIGTERM, interrupt)
+        try:
+            try:
+                set_settings(original, baseline_clock, baseline_memory)
+            except BaseException:
+                # The daemon may have acquired a lease before its reply was lost.
+                try:
+                    release()
+                except (OSError, RuntimeError) as exc:
+                    diag.log(f"Lease cleanup after unconfirmed acquisition on {pci}: {exc}")
+                raise
+            try:
+                result = amd_sweep.run_amd_scan(
+                    pci,
+                    board_id=card["board_id"],
+                    voltage_range_mv=limits,
+                    mode=profile,
+                    step_mv=step,
+                    floor_mv=args.amd_floor_mv,
+                    clock_ceiling_mhz=None if signed_core else target,
+                    signed_core=signed_core,
+                    clock_offset_target_mhz=target if signed_core else None,
+                    measure_core_fps=(lambda bdf, seconds: benchmark_amd_q2rtx(bdf, seconds, log=diag.log).fps_avg)
+                    if signed_core and performance else None,
+                    memory_ceiling_mhz=memory_target,
+                    read_offset=read_offset,
+                    read_clock=lambda: live_card().get(clock_key),
+                    read_memory=lambda: live_card().get("mclk_max_mhz"),
+                    write_offset=lambda mv: set_settings(
+                        mv, baseline_clock, baseline_memory
+                    ),
+                    write_clocked=lambda mv, core: set_settings(
+                        mv, core, baseline_memory
+                    ),
+                    write_memory_clocked=set_settings,
+                    restore_offset=restore,
+                    log=diag.log,
+                    stress=lambda bdf, seconds: check_amd_opencl(
+                        bdf, seconds, log=diag.log
+                    ),
+                    graphics_check=lambda bdf, seconds: check_amd_q2rtx(
+                        bdf, seconds, log=diag.log
+                    ),
+                )
+            finally:
+                if not released:
+                    release()
+        finally:
+            signal.signal(signal.SIGTERM, old_handler)
+    core = (
+        result.performance_ceiling_mhz if performance else result.efficiency_ceiling_mhz
+    )
+    if signed_core:
+        core = result.performance_sclk_offset_mhz
+        if core is None:
+            core = result.efficiency_sclk_offset_mhz
+    memory = result.performance_memory_mhz
+    report = {
+        **asdict(result),
+        "profile": profile,
+        "card": card.get("name"),
+        "pci_bus_id": pci,
+        "kernel": platform.release(),
+        "verification": "both",
+        "requested_core_boost_mhz": boost,
+        "verified_core_boost_mhz": core - baseline_clock
+        if core is not None and baseline_clock is not None
+        else None,
+        "final_sclk_max_mhz": None if signed_core else core,
+        "initial_sclk_offset_mhz": baseline_clock if signed_core else None,
+        "requested_sclk_offset_mhz": target if signed_core else None,
+        "final_sclk_offset_mhz": core if signed_core else None,
+        "requested_vram_boost_mhz": memory_boost,
+        "verified_vram_boost_mhz": memory - baseline_memory
+        if memory is not None
+        else None,
+        "final_mclk_max_mhz": memory,
+        "restored_offset_mv": original,
+        "restored_settings": restored,
+        "step_mv": step,
+        "planned_offsets_mv": list(offsets),
+    }
+    diag.log("Final result " + json.dumps(report))
+    print(json.dumps(report, indent=2), flush=True)
+    return 0

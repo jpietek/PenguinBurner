@@ -17,7 +17,12 @@ from cli.runtime_config_file import default_runtime_config, load_runtime_config
 from common.penguin_burner_errors import NvmlError
 from drivers.nvidia.daemon_gpu import DaemonGpuClient
 from overlay.config import load_overlay_config
-from profiles.gpu_identity import gpu_index_for_uuid, profile_gpu_uuid
+from profiles.gpu_identity import (
+    GPU_COMPATIBILITY_MISMATCH,
+    gpu_index_for_uuid,
+    profile_gpu_compatibility,
+    profile_gpu_uuid,
+)
 from profiles.uv.profile_fan_curve import (
     auto_uv_fan_curve_payload_path,
     fan_curve_points_from_payload,
@@ -53,6 +58,7 @@ def runtime_intent(
     adaptive_auto_uv: bool = False,
     adaptive_target_fps: float | None = None,
     gpu_index: int | None = None,
+    gpu_uuid: str = "",
     game_telemetry: bool = True,
 ) -> dict[str, Any]:
     return {
@@ -63,6 +69,7 @@ def runtime_intent(
             None if adaptive_target_fps is None else float(adaptive_target_fps)
         ),
         "gpu_index": None if gpu_index is None else max(0, int(gpu_index)),
+        **({"gpu_uuid": gpu_uuid.strip()} if gpu_uuid.strip() else {}),
         "game_telemetry": bool(game_telemetry),
     }
 
@@ -131,6 +138,7 @@ def build_runtime_spec_from_intent(
             "adaptive_auto_uv",
             "adaptive_target_fps",
             "gpu_index",
+            "gpu_uuid",
             "game_telemetry",
         }
     )
@@ -146,6 +154,7 @@ def build_runtime_spec(
     adaptive_auto_uv: bool = False,
     adaptive_target_fps: float | None = None,
     gpu_index: int | None = None,
+    gpu_uuid: str = "",
     game_telemetry: bool = True,
     socket_path: str | Path | None = None,
 ) -> dict[str, Any]:
@@ -166,18 +175,22 @@ def build_runtime_spec(
     config, _config_path = load_runtime_config()
     configured_gpu = config.get("gpu", {}) if isinstance(config, dict) else {}
     bound_uuid = profile_gpu_uuid(selected_curve or {})
+    requested_uuid = gpu_uuid.strip()
+    if selected_curve is not None and requested_uuid:
+        _check_profile_gpu(selected_curve, requested_uuid)
+    lookup_uuid = requested_uuid or bound_uuid
     discovered_identities = None
     selected_index = (
         _nonnegative_int(configured_gpu.get("index"), default=0)
         if gpu_index is None
         else max(0, int(gpu_index))
     )
-    if bound_uuid:
+    if lookup_uuid:
         discovered_identities = DaemonGpuClient.discover_identities()
-        bound_index = gpu_index_for_uuid(discovered_identities, bound_uuid)
+        bound_index = gpu_index_for_uuid(discovered_identities, lookup_uuid)
         if bound_index is None:
-            raise RuntimeError(f"profile GPU {bound_uuid} is not currently detected")
-        if gpu_index is not None and int(selected_index) != int(bound_index):
+            raise RuntimeError(f"profile GPU {lookup_uuid} is not currently detected")
+        if not requested_uuid and gpu_index is not None and int(selected_index) != int(bound_index):
             raise RuntimeError(
                 f"profile is bound to GPU {bound_index} ({bound_uuid}), "
                 f"not requested GPU {selected_index}"
@@ -187,6 +200,11 @@ def build_runtime_spec(
     identity = capabilities.get("identity")
     if not isinstance(identity, dict) or not str(identity.get("uuid") or "").strip():
         raise RuntimeError(f"GPU {selected_index} did not report a stable UUID")
+    gpu_uuid = str(identity["uuid"])
+    if lookup_uuid and gpu_uuid.casefold() != lookup_uuid.casefold():
+        raise RuntimeError(f"Expected GPU {lookup_uuid} at index {selected_index}, device reported {gpu_uuid}")
+    if selected_curve is not None:
+        _check_profile_gpu(selected_curve, gpu_uuid)
     mode = "stock"
     static_profile = None
     adaptive = None
@@ -203,7 +221,7 @@ def build_runtime_spec(
         adaptive = _adaptive_spec(
             selected_curve,
             target_fps_override=adaptive_target_fps,
-            gpu_uuid=str(identity["uuid"]),
+            gpu_uuid=gpu_uuid,
             include_legacy_profiles=include_legacy_profiles,
         )
         if adaptive is None:
@@ -270,6 +288,7 @@ def _adaptive_spec(
             continue
         curve = load_auto_uv_final_curve(profile_id)
         if curve is not None:
+            _check_profile_gpu(curve, gpu_uuid)
             tier_profiles[tier] = _profile_spec(curve)
 
     selected_tier = ""
@@ -357,6 +376,12 @@ def _adaptive_spec(
         "profiles": tier_profiles,
         "policy": policy_spec,
     }
+
+
+def _check_profile_gpu(curve: dict, gpu_uuid: str) -> None:
+    if profile_gpu_compatibility(curve, gpu_uuid) == GPU_COMPATIBILITY_MISMATCH:
+        owner = profile_gpu_uuid(curve) or "an unassigned NVIDIA GPU"
+        raise RuntimeError(f"Profile belongs to {owner}, selected device reported {gpu_uuid}")
 
 
 def _profile_spec(curve: dict[str, Any]) -> dict[str, Any]:

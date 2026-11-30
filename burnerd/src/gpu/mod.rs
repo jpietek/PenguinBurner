@@ -7,6 +7,7 @@
 //! `drivers/nvidia/*.py` and `runtime/gpu_control/*.py`; unit conventions and
 //! error-message text are preserved verbatim (see `port-notes/03-nvml-ffi.md`).
 
+pub(crate) mod amdgpu;
 mod backend;
 pub(crate) mod context;
 mod nvapi;

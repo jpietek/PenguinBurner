@@ -2,6 +2,21 @@ from __future__ import annotations
 
 from drivers.nvidia.daemon_gpu import DaemonGpuClient
 
+_GPU_SELECTION_KEYS = (
+    "__NV_PRIME_RENDER_OFFLOAD",
+    "__VK_LAYER_NV_optimus",
+    "__GLX_VENDOR_LIBRARY_NAME",
+    "DRI_PRIME",
+    "VK_LOADER_DEVICE_SELECT",
+    "MESA_VK_DEVICE_SELECT",
+    "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE",
+)
+
+
+def radeon_vulkan_env(env: dict[str, str]) -> dict[str, str]:
+    """Let Vulkan enumerate the target even when the desktop exports NVIDIA offload selectors."""
+    return {key: value for key, value in env.items() if key not in _GPU_SELECTION_KEYS}
+
 
 def _nvidia_pci_bus_id_to_dri_prime(bus_id: str) -> str:
     cleaned = str(bus_id or "").strip()
@@ -106,17 +121,9 @@ def _selected_gpu_log_lines(
             f"pci_device_id={selected_gpu.get('pci_device_id', '')} "
             f"uuid={selected_gpu.get('uuid', '')}"
         )
-    keys = [
-        "__NV_PRIME_RENDER_OFFLOAD",
-        "__VK_LAYER_NV_optimus",
-        "__GLX_VENDOR_LIBRARY_NAME",
-        "DRI_PRIME",
-        "VK_LOADER_DEVICE_SELECT",
-        "MESA_VK_DEVICE_SELECT",
-        "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE",
-    ]
+
     values = [
-        f"{key}={child_env[key]}" for key in keys if str(child_env.get(key, "")).strip()
+        f"{key}={child_env[key]}" for key in _GPU_SELECTION_KEYS if str(child_env.get(key, "")).strip()
     ]
     if values:
         lines.append("# q2rtx_gpu_binding_env=" + " ".join(values))

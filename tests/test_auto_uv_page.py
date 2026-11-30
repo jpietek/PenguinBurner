@@ -226,6 +226,8 @@ def test_recorded_full_scan_renders_rows_tiers_and_completes(page_env):
         "outcome": "complete",
         "candidate_id": "987mv-1920mhz",
         "gpu_index": 0,
+        "profile_id": "",
+        "gpu_uuid": "",
         "silent_fan": True,
     }
     assert signals["busy_changed"][-1] == (False,)

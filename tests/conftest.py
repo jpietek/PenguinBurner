@@ -214,6 +214,7 @@ def offline_auto_uv(monkeypatch):
             0 if selected_index is None else int(selected_index),
         ),
     )
+    monkeypatch.setattr(auto_uv_page, "amd_status", lambda: {"cards": [], "lact_active": False})
     monkeypatch.setitem(auto_uv_page.ENGINE, "engine", None)
     yield auto_uv_page
     engine = auto_uv_page.ENGINE["engine"]

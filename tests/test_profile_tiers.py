@@ -176,6 +176,18 @@ def test_resolve_profile_tiers_only_uses_selected_gpu_group(tmp_path) -> None:
     assert resolved[PROFILE_TIER_PERFORMANCE] == profile_a
 
 
+def test_single_radeon_adaptive_selection_excludes_unbound_nvidia_tiers() -> None:
+    legacy = _profile("old", "Efficiency", "2026-06-01T12:00:00+00:00")
+    radeon = _profile("rx", "Balanced", "2026-06-01T12:00:00+00:00")
+    radeon["gpu_identity"] = {"uuid": "AMD-test"}
+    tiers = tiers_mod.resolve_profile_tier_profiles(
+        [legacy, radeon], assignments={}, disabled_profile_ids=set(),
+        gpu_uuid="AMD-test", include_legacy_profiles=True,
+    )
+    assert tiers[PROFILE_TIER_EFFICIENCY] is None
+    assert tiers[PROFILE_TIER_BALANCED] == radeon
+
+
 def test_resolve_selected_gpu_can_include_legacy_without_other_gpu(monkeypatch) -> None:
     legacy = _profile("legacy", "Balanced", "2026-06-01T12:00:00+00:00")
     profile_a = _profile("profile-a", "Performance", "2026-06-02T12:00:00+00:00")

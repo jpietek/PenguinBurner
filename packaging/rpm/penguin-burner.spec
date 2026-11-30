@@ -1,7 +1,7 @@
 Name:           penguin-burner
-Version:        0.9.0
+Version:        0.9.0+amd
 Release:        1%{?dist}
-Summary:        Automatic NVIDIA GPU undervolting, overclocking, and per-game tuning
+Summary:        NVIDIA tuning, experimental Radeon Auto-UV and per-game telemetry
 
 %global debug_package %{nil}
 

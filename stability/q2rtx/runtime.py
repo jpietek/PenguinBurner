@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import time
@@ -12,6 +13,7 @@ from pathlib import Path
 
 from common.penguin_burner_paths import claim_desktop_user_ownership
 from drivers.nvidia.daemon_gpu import DaemonGpuClient
+from stability.process_lifetime import guarded_command
 
 from .assets import _validate_demo_name, resolve_q2rtx_executable, resolve_workload
 from .constants import (
@@ -24,6 +26,7 @@ from .gpu_binding import (
     _apply_nvidia_render_offload_env,
     _query_selected_nvidia_gpu,
     _selected_gpu_log_lines,
+    radeon_vulkan_env,
 )
 from .identity import _prepare_q2rtx_subprocess_env, _resolve_q2rtx_run_identity
 from .install import _prepare_q2rtx_runtime_env
@@ -64,6 +67,7 @@ class _Q2RTXProcessRun:
     benchmark_telemetry_samples: list[TelemetrySample]
     fatal_output_matches: list[str]
     output_tail: list[str]
+    pinned_device_lost_during_measurement: bool = False
 
 
 def _notify_progress(callback, state: dict, *, log_file) -> None:
@@ -475,7 +479,7 @@ def _run_companion_process(
     log_file,
     run_start_monotonic: float,
     cuda_telemetry_samples: list[TelemetrySample],
-    gpu_client: DaemonGpuClient,
+    gpu_client: DaemonGpuClient | None,
     section_name: str,
     workload_name: str,
     log_path: Path,
@@ -674,12 +678,17 @@ def _run_benchmark_process(
     runtime_env: dict[str, str],
 ) -> _Q2RTXProcessRun:
     telemetry_samples: list[TelemetrySample] = []
-    gpu_client = DaemonGpuClient(config.gpu_index)
-    selected_gpu = _query_selected_nvidia_gpu(config.gpu_index)
-    q2rtx_env = _apply_nvidia_render_offload_env(
-        runtime_env,
-        selected_gpu=selected_gpu,
-    )
+    target_uuid = config.vulkan_device_uuid
+    pinned_devices: set[str] = set()
+    measured_device_lost = False
+    if target_uuid:
+        gpu_client = None
+        selected_gpu = {}
+        q2rtx_env = dict(radeon_vulkan_env(runtime_env), Q2RTX_TARGET_UUID=target_uuid)
+    else:
+        gpu_client = DaemonGpuClient(config.gpu_index)
+        selected_gpu = _query_selected_nvidia_gpu(config.gpu_index)
+        q2rtx_env = _apply_nvidia_render_offload_env(runtime_env, selected_gpu=selected_gpu)
     child_env, child_identity, child_user_name = _prepare_q2rtx_subprocess_env(
         q2rtx_env,
     )
@@ -720,6 +729,13 @@ def _run_benchmark_process(
             os.set_blocking(event_read_fd, False)
             launch_command = _q2rtx_command_with_event_fd(command, event_write_fd)
 
+            def note_device_loss(text: str) -> None:
+                nonlocal measured_device_lost
+                if target_uuid and benchmark_phase == "measure" and (
+                    "VK_ERROR_DEVICE_LOST" in text or re.search(r"(?:^|:\s*)Device lost!\s*$", text)
+                ):
+                    measured_device_lost = True
+
             def _handle_event_line(line: str) -> None:
                 nonlocal measurement_start_monotonic, benchmark_phase
                 stripped = str(line).strip()
@@ -748,11 +764,18 @@ def _run_benchmark_process(
                 ):
                     measurement_start_monotonic = event_received_at
                     benchmark_phase = "measure"
+                elif event.get("event") == "fatal":
+                    note_device_loss(str(event.get("message", "")))
                 elif event.get("event") == "done":
                     benchmark_phase = "done"
 
             def _handle_output_line(line: str) -> None:
                 text = str(line).rstrip("\r")
+                if target_uuid and text.startswith("Q2RTX_TARGET_UUID "):
+                    pinned = re.fullmatch(r"Q2RTX_TARGET_UUID ([0-9a-f]{32}) pinned physical device [0-9]+", text)
+                    if pinned:
+                        pinned_devices.add(pinned[1])
+                note_device_loss(text)
                 output_tail.append(text)
                 log_file.write(f"{text}\n")
                 for match in _scan_fatal_patterns_in_lines([text]):
@@ -765,12 +788,15 @@ def _run_benchmark_process(
             log_file.write(f"\n=== {section_name} start {section_started_at} ===\n")
             if child_user_name is not None:
                 log_file.write(f"# q2rtx_run_user={child_user_name}\n")
-            log_file.write(
-                "# q2rtx_nvidia_render_offload="
-                "__NV_PRIME_RENDER_OFFLOAD=1 "
-                "__VK_LAYER_NV_optimus=NVIDIA_only "
-                "__GLX_VENDOR_LIBRARY_NAME=nvidia\n"
-            )
+            if target_uuid:
+                log_file.write(f"# q2rtx_target_uuid={target_uuid}\n")
+            else:
+                log_file.write(
+                    "# q2rtx_nvidia_render_offload="
+                    "__NV_PRIME_RENDER_OFFLOAD=1 "
+                    "__VK_LAYER_NV_optimus=NVIDIA_only "
+                    "__GLX_VENDOR_LIBRARY_NAME=nvidia\n"
+                )
             for line in _selected_gpu_log_lines(
                 selected_gpu=selected_gpu,
                 child_env=child_env,
@@ -784,8 +810,11 @@ def _run_benchmark_process(
                 )
             log_file.write("# q2rtx_benchmark_events=pipe-fd\n")
             log_file.flush()
+            child_command = _wrap_command_for_live_output(launch_command)
+            if target_uuid:
+                child_command = guarded_command(child_command)
             process = subprocess.Popen(
-                _wrap_command_for_live_output(launch_command),
+                child_command,
                 cwd=workdir,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -923,9 +952,9 @@ def _run_benchmark_process(
                     break
 
                 if now_monotonic >= next_sample_monotonic:
-                    sample = query_gpu_metrics(
-                        config.gpu_index,
-                        gpu_client=gpu_client,
+                    sample = (
+                        query_gpu_metrics(config.gpu_index, gpu_client=gpu_client)
+                        if not target_uuid else None
                     )
                     if sample is not None:
                         sample.elapsed_s = pass_elapsed_s
@@ -1111,6 +1140,13 @@ def _run_benchmark_process(
             companion_log_path if concurrent_companion is not None else log_path
         ))
 
+    pin_confirmed = bool(target_uuid) and pinned_devices == {target_uuid}
+    pinned_loss = pin_confirmed and measured_device_lost and not benchmark_event_errors
+    if pinned_loss:
+        exit_reason = "benchmark-pinned-device-lost"
+    elif target_uuid and exit_reason == "completed" and not pin_confirmed:
+        exit_reason = "benchmark-target-uuid-unconfirmed"
+
     return _Q2RTXProcessRun(
         process_exit_code=process_exit_code,
         observed_duration_s=float(observed_duration_s),
@@ -1122,6 +1158,7 @@ def _run_benchmark_process(
         benchmark_summary=benchmark_summary,
         benchmark_telemetry_samples=list(benchmark_telemetry_samples),
         fatal_output_matches=sorted(fatal_output_matches_seen),
+        pinned_device_lost_during_measurement=pinned_loss,
         output_tail=list(output_tail),
     )
 
@@ -1229,7 +1266,7 @@ def _run_benchmark_session(
     ) + 0.001 < float(benchmark_summary.target_s):
         early_failure_reason = "benchmark-duration-short"
 
-    xid_messages = _query_xid_messages_since(started_at)
+    xid_messages = [] if config.vulkan_device_uuid else _query_xid_messages_since(started_at)
     if not early_failure_reason and fatal_output_matches:
         early_failure_reason = "fatal-q2rtx-output"
     if not early_failure_reason and xid_messages:
@@ -1259,6 +1296,7 @@ def _run_benchmark_session(
         process_exit_code=process_exit_code,
         shutdown_mode=shutdown_mode,
         fatal_output_matches=fatal_output_matches,
+        pinned_device_lost_during_measurement=process_run.pinned_device_lost_during_measurement,
         xid_messages=xid_messages,
         telemetry_samples=telemetry_samples,
         companion_telemetry_samples=companion_telemetry_samples,
@@ -1274,6 +1312,8 @@ def _run_benchmark_session(
 
 
 def run_q2rtx_stability_test(config: Q2RTXStabilityConfig) -> Q2RTXStabilityResult:
+    if config.vulkan_device_uuid and config.companion_command:
+        raise StabilityTestError("The PCI-selected Vulkan workload cannot run an ordinal-based CUDA companion")
     if int(config.width) <= 0 or int(config.height) <= 0:
         try:
             resolution = resolve_q2rtx_render_resolution(

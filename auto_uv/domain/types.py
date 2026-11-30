@@ -98,6 +98,8 @@ class AutoUvVoltageScanResult:
     core_clock_drop_pct: float | None = None
     power_saved_w: float | None = None
     power_saved_pct: float | None = None
+    profile_id: str = ""
+    gpu_uuid: str = ""
 
 
 class FailureKind(str, Enum):

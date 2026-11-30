@@ -33,6 +33,13 @@ _P2 = {"profile_id": "p2", "candidate_id": "c2", "path": "/tmp/p2.json"}
 # --- selection ----------------------------------------------------------------
 
 
+def test_archive_selector_refuses_a_shared_candidate_across_cards():
+    rtx = {"profile_id": "rtx-id", "candidate_id": "same", "gpu_identity": {"uuid": "GPU-A"}}
+    radeon = {"profile_id": "rx-id", "candidate_id": "same", "gpu_identity": {"uuid": "AMD-B"}}
+    assert rules.profile_for_selector([rtx, radeon], "same") is None
+    assert rules.profile_for_selector([{**rtx, "candidate_id": "rx-id"}, radeon], "rx-id") == radeon
+
+
 def test_profile_for_selector_variants() -> None:
     catalog = [_P1, _P2]
     assert rules.profile_for_selector(catalog, "latest") is _P1

@@ -1,3 +1,4 @@
+mod amd_rpc;
 mod api;
 mod argvspec;
 mod delete;
@@ -164,6 +165,7 @@ fn wait_and_shutdown(mut signals: Signals, sup: &Arc<Mutex<Supervisor>>, socket_
     let received = signals.forever().next().unwrap_or(SIGTERM);
     logging::info(&format!("received signal {received}, shutting down"));
     let _ = sd_notify::notify(&[NotifyState::Stopping]);
+    crate::amd_rpc::shutdown();
     supervisor::shutdown(sup);
     let _ = fs::remove_file(socket_path);
     std::process::exit(0);

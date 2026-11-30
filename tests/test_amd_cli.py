@@ -1,0 +1,387 @@
+import json
+import signal
+from functools import partial
+from types import SimpleNamespace
+
+import pytest
+
+from cli import amd, entry
+from runtime import daemon_client
+
+PCI = "0001:04:00.0"
+START = {"offset_mv": -5, "sclk_max_mhz": 2450, "mclk_max_mhz": 1000}
+
+
+def run(*args):
+    return entry.dispatch_cli(
+        program_file="pburn-cli",
+        argv=list(args),
+        main_callback=lambda *a, **kw: pytest.fail("entered NVIDIA route"),
+    )
+
+
+class Radeon:
+    def __init__(self):
+        self.card = dict(
+            START,
+            name="Radeon RX 6600 XT",
+            pci_bus_id=PCI,
+            board_id="private-board-identity",
+            min_offset_mv=-30,
+            max_offset_mv=0,
+            can_set_offset=True,
+            offset_range_source="navi23-experimental",
+            sclk_limit_max_mhz=2520,
+            mclk_limit_max_mhz=1060,
+        )
+        self.requests = []
+        self.workloads = []
+        self.lease_active = False
+        self.lease_start = {}
+
+    def request(self, req, **_kwargs):
+        self.requests.append(req.copy())
+        if req["method"] == "amd_status":
+            return {"cards": [self.card.copy()], "lact_active": False}
+        assert req["pci_bus_id"] == PCI
+        if req["method"] == "amd_release_offset":
+            assert self.lease_active, "duplicate release"
+            self.lease_active = False
+            self.card.update(self.lease_start)
+        else:
+            if not self.lease_active:
+                self.lease_start = {k: self.card[k] for k in (*START, "sclk_offset_mhz") if k in self.card}
+            assert req["method"] == "amd_set_offset" and req["temporary"] is True
+            assert req["expected_offset_mv"] == self.card["offset_mv"]
+            changes = {"offset_mv": req["offset_mv"]}
+            for key in ("sclk_max_mhz", "mclk_max_mhz", "sclk_offset_mhz"):
+                if "target_" + key in req:
+                    if req["expected_" + key] != self.card[key]:
+                        raise RuntimeError(f"{key} changed since last read")
+                    changes[key] = req["target_" + key]
+            self.lease_active = True
+            self.card.update(changes)
+        return {key: self.card[key] for key in self.lease_start}
+
+    def workload(self, kind, pci, seconds, *, log):
+        assert pci == PCI
+        self.workloads.append((kind, seconds, *(self.card[k] for k in START)))
+        log(f"{kind} checked {pci} for {seconds}s")
+        return True
+
+    def assert_released(self):
+        writes = [req for req in self.requests if req["method"] != "amd_status"]
+        release = {"method": "amd_release_offset", "pci_bus_id": PCI}
+        assert writes[-1] == release and writes.count(release) == 1
+        assert not self.lease_active
+        assert {k: self.card[k] for k in self.lease_start} == self.lease_start
+
+
+@pytest.fixture(autouse=True)
+def config_dir(monkeypatch, tmp_path):
+    monkeypatch.setenv("PENGUIN_BURNER_HOME", str(tmp_path))
+    return tmp_path / ".config/PenguinBurner"
+
+
+@pytest.fixture
+def radeon(monkeypatch):
+    board = Radeon()
+    monkeypatch.setattr(daemon_client, "daemon_payload_request", board.request)
+    monkeypatch.setattr(amd, "check_amd_opencl", partial(board.workload, "OpenCL"))
+    monkeypatch.setattr(amd, "check_amd_q2rtx", partial(board.workload, "Q2RTX"))
+    return board
+
+
+def test_status_and_plans_are_private_and_read_only(radeon, config_dir, capsys):
+    assert run("--amd-status") == 0
+    public = json.loads(capsys.readouterr().out)["cards"][0]
+    assert public == {k: v for k, v in radeon.card.items() if k != "board_id"}
+    assert run("--amd-plan", "--amd-profile", "performance", "--amd-vram-max") == 0
+    plan = capsys.readouterr().out
+    assert "2450 → 2520 MHz" in plan and "1000 → 1060 MHz" in plan and "Q2RTX" in plan
+    assert run("--amd-plan", "--amd-step-mv", "1", "--amd-floor-mv", "-8") == 0
+    assert "-7, -8 mV" in capsys.readouterr().out
+    assert {q["method"] for q in radeon.requests} == {"amd_status"}
+    assert not config_dir.exists()
+
+
+@pytest.mark.parametrize(
+    "unsupported",
+    [
+        {"sclk_limit_max_mhz": None},
+        {"mclk_limit_max_mhz": None},
+        {"can_set_offset": False, "reason": "OverDrive unavailable"},
+    ],
+)
+def test_unsupported_controls_fail_before_any_write(radeon, unsupported, capsys):
+    radeon.card.update(unsupported)
+    assert (
+        run("--amd-auto-uv", PCI, "--amd-profile", "performance", "--amd-vram-max") == 1
+    )
+    assert {q["method"] for q in radeon.requests} == {"amd_status"}
+    assert not radeon.workloads
+    assert "error:" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--amd-floor-mv", "-50"),
+        ("--amd-core-boost-mhz", "71"),
+        ("--amd-vram-boost-mhz", "61"),
+        ("--amd-profile", "efficiency", "--amd-vram-max"),
+    ],
+)
+def test_invalid_scan_limits_never_write(radeon, args):
+    assert run("--amd-auto-uv", PCI, *args) == 1
+    assert {q["method"] for q in radeon.requests} == {"amd_status"}
+
+
+def test_wrong_or_ambiguous_pci_cannot_start(radeon, monkeypatch, capsys):
+    assert run("--amd-auto-uv", "0000:04:00.0") == 1
+    assert {q["method"] for q in radeon.requests} == {"amd_status"}
+    monkeypatch.setattr(
+        amd,
+        "amd_status",
+        lambda: {"cards": [radeon.card, dict(radeon.card, pci_bus_id="0000:04:00.0")]},
+    )
+    assert run("--amd-auto-uv") == 1
+    assert "Specify a full PCI address" in capsys.readouterr().err
+    assert not radeon.workloads
+
+
+@pytest.mark.parametrize(
+    "args",
+    [("--amd-status", "--restore-stock"), ("--amd-auto-uv", "--amd-verify", "opencl")],
+)
+def test_rejects_mixed_routing_and_single_workload_shortcuts(radeon, args):
+    with pytest.raises(SystemExit) as exc:
+        run(*args)
+    assert exc.value.code == 2
+    assert radeon.requests == []
+
+
+def test_default_efficiency_verifies_voltage_without_clock_writes(
+    radeon, config_dir, capsys
+):
+    assert run("--amd-auto-uv", PCI) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["profile"] == "efficiency" and result["verification"] == "both"
+    assert result["verified_offset_mv"] == -10
+    assert result["restored_settings"] == {"offset_mv": -5}
+    assert [w[:3] for w in radeon.workloads[:3]] == [
+        ("OpenCL", 0, -5),
+        ("Q2RTX", 1, -5),
+        ("OpenCL", 60, 0),
+    ]
+    assert radeon.workloads[-2:] == [
+        ("OpenCL", 120, -10, 2450, 1000),
+        ("Q2RTX", 120, -10, 2450, 1000),
+    ]
+    assert not any(key.startswith("target_") for req in radeon.requests for key in req)
+    radeon.assert_released()
+    (report,) = list((config_dir / "debug-logs").glob("amd-scan-*.log"))
+    text = report.read_text()
+    for evidence in (
+        "Linux ",
+        PCI,
+        "Daemon request",
+        "Daemon applied",
+        "OpenCL checked",
+        "Q2RTX checked",
+        "Daemon release readback",
+        "Final result",
+    ):
+        assert evidence in text
+    assert "private-board-identity" not in text
+
+
+@pytest.mark.parametrize(
+    ("opts", "core_rungs", "memory_rungs"),
+    [
+        ((), [2475, 2500, 2520], []),
+        (("--amd-vram-max",), [2475, 2500, 2520], [1025, 1050, 1060]),
+        (
+            ("--amd-core-boost-mhz", "39", "--amd-vram-boost-mhz", "42"),
+            [2475, 2489],
+            [1025, 1042],
+        ),
+    ],
+)
+def test_performance_sweeps_requested_bounds_then_verifies_joint_tuple(
+    radeon, opts, core_rungs, memory_rungs, capsys
+):
+    assert run("--amd-auto-uv", PCI, "--amd-profile", "performance", *opts) == 0
+    result = json.loads(capsys.readouterr().out)
+    end_core = core_rungs[-1]
+    end_mem = memory_rungs[-1] if memory_rungs else 1000
+    steps = [
+        w[3:]
+        for w in radeon.workloads
+        if w[:2] == ("OpenCL", 60) and (w[3] > 2450 or w[4] > 1000)
+    ]
+    assert steps == [(c, 1000) for c in core_rungs] + [
+        (end_core, m) for m in memory_rungs
+    ]
+    finals = [w for w in radeon.workloads if w[1] == 120]
+    endpoints = [(2450, 1000), (end_core, 1000)] + (
+        [(end_core, end_mem)] if memory_rungs else []
+    )
+    assert finals == [
+        (workload, 120, -10, c, m)
+        for c, m in endpoints
+        for workload in ("OpenCL", "Q2RTX")
+    ]
+    assert result["final_sclk_max_mhz"] == end_core
+    assert result["final_mclk_max_mhz"] == (end_mem if memory_rungs else None)
+    if not memory_rungs:
+        assert not any("target_mclk_max_mhz" in req for req in radeon.requests)
+    radeon.assert_released()
+
+
+@pytest.mark.parametrize(
+    ("failure", "code"), [("q2rtx", 1), ("cancel", 130), ("write", 1), ("deferred", 1)]
+)
+def test_vram_stage_restores_all_settings_after_failure(
+    radeon, config_dir, monkeypatch, capsys, failure, code
+):
+    if failure in ("write", "deferred"):
+        apply = amd.amd_set_offset
+
+        def fail_write(pci, mv, **options):
+            if options.get("target_mclk_max_mhz") == 1042:
+                # A partially committed change fails readback. The daemon rolls
+                # all three controls back before sending the error to the CLI.
+                if failure == "write":
+                    radeon.card.update(START)
+                else:
+                    # Voltage/core received their prior values. VRAM remains
+                    # partially committed until the explicit lease release.
+                    radeon.card["mclk_max_mhz"] = 1042
+                raise RuntimeError("Driver rejected joint commit")
+            return apply(pci, mv, **options)
+
+        monkeypatch.setattr(amd, "amd_set_offset", fail_write)
+    else:
+
+        def finish(pci, seconds, *, log):
+            radeon.workload("Q2RTX", pci, seconds, log=log)
+            if seconds == 120 and radeon.card["mclk_max_mhz"] == 1042:
+                if failure == "cancel":
+                    signal.raise_signal(signal.SIGTERM)
+                raise RuntimeError("Q2RTX renderer lost the target device")
+            return True
+
+        monkeypatch.setattr(amd, "check_amd_q2rtx", finish)
+    assert (
+        run(
+            "--amd-auto-uv",
+            PCI,
+            "--amd-profile",
+            "performance",
+            "--amd-core-boost-mhz",
+            "39",
+            "--amd-vram-boost-mhz",
+            "42",
+        )
+        == code
+    )
+    output = capsys.readouterr()
+    assert not output.out
+    radeon.assert_released()
+    (report,) = list((config_dir / "debug-logs").glob("amd-scan-*.log"))
+    evidence = report.read_text()
+    assert "Daemon release readback" in evidence and "Final result" not in evidence
+    assert {
+        "write": "Driver rejected joint commit",
+        "deferred": "Driver rejected joint commit",
+        "q2rtx": "Q2RTX renderer lost",
+        "cancel": "scan cancelled",
+    }[failure] in evidence
+    for path in (config_dir / "amd-scans").glob("*.json"):
+        record = json.loads(path.read_text())
+        assert all(v is None for k, v in record.items() if k.startswith("in_progress_"))
+
+
+def rdna4(board, initial=-25):
+    board.card.update(
+        name="Radeon RX 9070 XT", offset_range_source="driver", min_offset_mv=-50,
+        sclk_max_mhz=None, sclk_limit_max_mhz=None, sclk_offset_mhz=initial,
+        sclk_offset_min_mhz=-300, sclk_offset_max_mhz=350,
+    )
+
+
+@pytest.mark.parametrize("initial", [-50, 0, 300])
+@pytest.mark.parametrize("profile", [(), ("--amd-profile", "efficiency")])
+def test_rdna4_voltage_only_keeps_existing_core_offset(radeon, capsys, initial, profile):
+    rdna4(radeon, initial)
+    assert run("--amd-auto-uv", PCI, *profile) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["final_sclk_offset_mhz"] == initial
+    assert report["final_sclk_max_mhz"] is None
+    assert report["verified_core_boost_mhz"] == 0
+    assert all(not any(k.startswith("target_") for k in req) for req in radeon.requests)
+    radeon.assert_released()
+
+
+@pytest.mark.parametrize("initial,delta", [(-25, 30), (0, 50), (300, 30)])
+def test_rdna4_performance_uses_signed_rpc_and_measured_lower_finalist(radeon, monkeypatch, capsys, initial, delta):
+    rdna4(radeon, initial)
+    scores = {initial: 104.0, initial + delta: 101.0, initial + 25: 106.0}
+    samples = []
+
+    def benchmark(pci, seconds, *, log):
+        assert pci == PCI and seconds == 120
+        clock = radeon.card["sclk_offset_mhz"]
+        samples.append((clock, radeon.card["offset_mv"]))
+        return SimpleNamespace(fps_avg=scores[clock])
+
+    monkeypatch.setattr(amd, "benchmark_amd_q2rtx", benchmark)
+    assert run("--amd-auto-uv", PCI, "--amd-core-boost-mhz", str(delta)) == 0
+    report = json.loads(capsys.readouterr().out)
+    voltage = report["verified_offset_mv"]
+    assert samples == [(initial, voltage), (initial + delta, voltage), (initial + 25, voltage)]
+    assert report["initial_sclk_offset_mhz"] == initial
+    assert report["requested_sclk_offset_mhz"] == initial + delta
+    assert report["final_sclk_offset_mhz"] == initial + 25
+    assert report["final_sclk_max_mhz"] is None and report["performance_ceiling_mhz"] is None
+    assert report["voltage_only_q2rtx_fps"] == 104 and report["verified_q2rtx_fps"] == 106
+    assert report["core_q2rtx_trials"] == [
+        {"sclk_offset_mhz": initial + delta, "avg_fps": 101.0}, {"sclk_offset_mhz": initial + 25, "avg_fps": 106.0},
+    ]
+    assert report["restored_settings"] == {"offset_mv": -5, "sclk_offset_mhz": initial}
+    assert not any("target_sclk_max_mhz" in req or "target_mclk_max_mhz" in req for req in radeon.requests)
+    radeon.assert_released()
+
+
+@pytest.mark.parametrize("profile,flags", [
+    ("performance", ["--amd-vram-max"]), ("performance", ["--amd-vram-boost-mhz", "5"]),
+    ("efficiency", ["--amd-core-boost-mhz", "10"]), ("efficiency", ["--amd-vram-max"]),
+    ("efficiency", ["--amd-core-boost-mhz", "0"]),
+])
+def test_rdna4_contradictory_controls_rejected_before_hardware(radeon, profile, flags):
+    rdna4(radeon)
+    assert run("--amd-auto-uv", PCI, "--amd-profile", profile, *flags) == 1
+    assert {q["method"] for q in radeon.requests} == {"amd_status"}
+
+
+@pytest.mark.parametrize("changes", [
+    {"sclk_offset_max_mhz": None}, {"sclk_offset_mhz": 351}, {"sclk_offset_min_mhz": 1000},
+    {"sclk_offset_mhz": None}, {"sclk_limit_max_mhz": 2500},
+])
+def test_invalid_or_ambiguous_signed_limits_do_not_fall_back_to_absolute(radeon, changes):
+    rdna4(radeon)
+    radeon.card.update(changes)
+    assert run("--amd-plan", PCI, "--amd-profile", "performance") == 1
+    assert {q["method"] for q in radeon.requests} == {"amd_status"}
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"target_sclk_offset_mhz": 0}, {"expected_sclk_offset_mhz": -25},
+    {"target_sclk_offset_mhz": 0, "expected_sclk_offset_mhz": -25, "target_sclk_max_mhz": 2300, "expected_sclk_max_mhz": 2250},
+    {"target_sclk_offset_mhz": 0, "expected_sclk_offset_mhz": -25, "target_mclk_max_mhz": 1000, "expected_mclk_max_mhz": 950},
+])
+def test_signed_socket_arguments_reject_mixed_dialects_and_partial_cas(radeon, kwargs):
+    with pytest.raises(ValueError):
+        daemon_client.amd_set_offset(PCI, -10, expected_offset_mv=-5, **kwargs)
+    assert not radeon.requests

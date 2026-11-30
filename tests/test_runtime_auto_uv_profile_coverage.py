@@ -27,7 +27,8 @@ def _stub_resolver(monkeypatch, path, profile_payload=None):
     """Make resolve_auto_uv_profile return (path, profile_payload)."""
 
     def _resolve(selector, *, allow_unverified=False):
-        return (path, profile_payload if profile_payload is not None else {})
+        archive = json.loads(path.read_text()) if path.is_file() else {}
+        return path, {**archive, **(profile_payload or {})}
 
     monkeypatch.setattr(runtime, "resolve_auto_uv_profile", _resolve)
 
@@ -94,6 +95,15 @@ def test_loader_preserves_resolved_gpu_identity(monkeypatch, tmp_path, identity)
     result = runtime.load_auto_uv_final_curve("pid-1")
 
     assert result["gpu_identity"] == identity
+
+
+def test_replaced_archive_cannot_mix_a_resolved_owner_with_new_settings(monkeypatch, tmp_path):
+    selected = {**_good_payload(), "gpu_identity": {"uuid": "GPU-rtx"}}
+    path = _write_profile(tmp_path, {**selected, "gpu_identity": {"uuid": "AMD-rx"}, "points": []})
+    monkeypatch.setattr(runtime, "resolve_auto_uv_profile", lambda *a, **kw: (path, selected))
+    result = runtime.load_auto_uv_final_curve("pid-1")
+    assert result["gpu_identity"]["uuid"] == "GPU-rtx"
+    assert result["plan"] == selected["points"]
 
 
 def test_falls_back_to_plan_key(monkeypatch, tmp_path):

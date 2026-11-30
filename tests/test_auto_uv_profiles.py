@@ -759,6 +759,20 @@ def test_binding_cannot_silently_move_profile_to_another_gpu(
 
     with pytest.raises(ValueError, match="already bound"):
         bind_auto_uv_profile_gpu_identity(stored_path, {"uuid": "GPU-B"})
+    original = stored_path.read_bytes()
+    with pytest.raises(ValueError, match="already bound"):
+        mark_auto_uv_profile_verified(stored_path, gpu_identity={"uuid": "AMD-radeon"})
+    assert stored_path.read_bytes() == original
+
+
+def test_archive_id_collision_preserves_original_device(tmp_path, monkeypatch):
+    monkeypatch.setattr(profile_store, "default_user_config_dir", lambda: tmp_path)
+    profile = {"profile_id": "balanced", "gpu_identity": {"uuid": "GPU-rtx"}}
+    path = archive_auto_uv_profile(profile)
+    original = path.read_bytes()
+    with pytest.raises(ValueError, match="different or unknown owner"):
+        archive_auto_uv_profile({**profile, "gpu_identity": {"uuid": "AMD-radeon"}})
+    assert path.read_bytes() == original
 
 
 def test_mark_auto_uv_profile_verified_preserves_existing_metrics(
@@ -924,9 +938,24 @@ def test_profile_verification_rejects_vf_curve_apply_mismatch(monkeypatch) -> No
     with pytest.raises(penguin_burner.NvmlError, match="did not match"):
         profile_verification_runner.apply_verify_auto_uv_profile(
             FakeReader(),
-            "/tmp/draft.json",
+            deps.load_auto_uv_final_curve("/tmp/draft.json", allow_unverified=True),
             None,
             dependencies=deps,
+        )
+
+
+def test_verify_rejects_foreign_profile_before_runtime_stop_or_gpu_write():
+    card = SimpleNamespace(uuid="GPU-rtx")
+    curve = {"path": "/unused", "gpu_identity": {"uuid": "AMD-radeon"}}
+    deps = profile_verification_runner.ProfileVerificationDependencies(
+        load_auto_uv_final_curve=lambda *_a, **_kw: curve,
+        gpu_client_factory=lambda **_: SimpleNamespace(capabilities=lambda: SimpleNamespace(identity=card)),
+        stop_existing_penguin_burner_runtime=lambda **_: pytest.fail("stopped runtime"),
+    )
+    with pytest.raises(penguin_burner.NvmlError, match="different GPU"):
+        profile_verification_runner.run_profile_verification(
+            SimpleNamespace(auto_uv_profile="balanced"), gpu_index=0,
+            config_path=None, auto_uv_runtime_options={}, dependencies=deps,
         )
 
 

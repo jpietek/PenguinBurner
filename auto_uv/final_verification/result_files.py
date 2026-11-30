@@ -11,6 +11,7 @@ from pathlib import Path
 
 from auto_uv.domain.types import AutoUvProbeSummary
 from profiles.gpu_identity import normalized_gpu_identity
+from profiles.uv.profile_store import write_profile_archive
 
 from ..persistence.auto_uv_persisted_json_files import (
     auto_uv_user_config_dir,
@@ -177,11 +178,12 @@ def archive_final_verified_profile(final_curve_payload: dict) -> Path:
             "profile_source": str(payload.get("profile_source") or "auto-uv-final"),
         }
     )
-    return safe_json_write(
+    return write_profile_archive(
         auto_uv_user_config_dir()
         / "auto-uv-profiles"
         / f"auto-uv-profile-{profile_id}.json",
         payload,
+        durable=True,
     )
 
 

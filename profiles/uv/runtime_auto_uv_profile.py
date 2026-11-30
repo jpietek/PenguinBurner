@@ -5,8 +5,6 @@ The loader turns archived JSON into a V/F apply plan and optional memory offset 
 
 from __future__ import annotations
 
-import json
-
 from auto_uv.curve.rising_tail import tail_ceiling_clock_mhz
 from auto_uv.gpu.memory_clock_offset_user_option import (
     driver_memory_offset_limit_mhz,
@@ -33,11 +31,12 @@ def load_auto_uv_final_curve(profile_selector="", *, allow_unverified: bool = Fa
         if selector:
             raise NvmlError(f"Auto-UV profile not found: {selector}")
         return None
-    path, profile_payload = resolved_profile
+    # The resolver reads the archive and its ownership together. A second
+    # read could take the settings from a replacement with the same filename.
+    path, payload = resolved_profile
     if not path.is_file():
         return None
 
-    payload = json.loads(path.read_text(encoding="utf-8", errors="replace"))
     raw_points = payload.get("points")
     if not isinstance(raw_points, list) or not raw_points:
         raw_points = payload.get("plan")
@@ -103,13 +102,9 @@ def load_auto_uv_final_curve(profile_selector="", *, allow_unverified: bool = Fa
     tier_fields = profile_tier_summary_fields(payload)
     return {
         "path": path,
-        "gpu_identity": profile_gpu_identity(profile_payload),
-        "profile_id": str(
-            payload.get("profile_id") or profile_payload.get("profile_id") or ""
-        ),
-        "candidate_id": str(
-            payload.get("candidate_id") or profile_payload.get("candidate_id") or ""
-        ),
+        "gpu_identity": profile_gpu_identity(payload),
+        "profile_id": str(payload.get("profile_id") or ""),
+        "candidate_id": str(payload.get("candidate_id") or ""),
         **tier_fields,
         "plan": plan,
         "lock_clock_mhz": int(lock_clock_mhz),
