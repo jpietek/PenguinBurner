@@ -15,13 +15,15 @@ import pytest
 
 import ui.dialogs.about as about_dialog
 import ui.dialogs.afterburner_import as ab_dialog
-import ui.dialogs.error_details as error_details
 import ui.dialogs.final_choice as fc
 import ui.dialogs.scan_tuning as scan_tuning_dialog
 import ui.dialogs.verify as verify_dialog
-from ui.features.auto_uv.final_choice_ranking import candidate_fps, candidate_fpsw
+from auto_uv.final_verification.final_choice_ranking import (
+    candidate_fps,
+    candidate_fpsw,
+)
+from ui.dialogs import error_details
 from ui.qt import import_qt
-
 
 # --- final_choice pure helpers ------------------------------------------------
 
@@ -47,21 +49,24 @@ def test_candidate_number_and_numeric_sort() -> None:
     assert fc.numeric_sort_value("nan") == ""
 
 
-def test_sort_and_best_candidate() -> None:
+@pytest.mark.parametrize(
+    ("mode", "expected", "column"),
+    [
+        ("performance", ["fast", "efficient"], fc.FINAL_CHOICE_FPS_SORT_COLUMN),
+        ("efficiency", ["efficient", "fast"], fc.FINAL_CHOICE_FPSW_SORT_COLUMN),
+    ],
+)
+def test_sort_and_best_candidate(mode, expected, column):
     candidates = [
-        {"candidate_id": "a", "avg_fps": 100, "efficiency_fps_per_w": 0.5, "lock_clock_mhz": 2400, "candidate_voltage_mv": 950},
-        {"candidate_id": "b", "avg_fps": 120, "efficiency_fps_per_w": 0.6, "lock_clock_mhz": 2500, "candidate_voltage_mv": 900},
+        {"candidate_id": "fast", "avg_fps": 160, "efficiency_fps_per_w": 0.65},
+        {"candidate_id": "efficient", "avg_fps": 150, "efficiency_fps_per_w": 0.75},
     ]
-    perf_sorted = fc.sort_candidates_for_final_choice(candidates, "performance")
-    assert perf_sorted[0]["candidate_id"] == "b"  # highest fps first
-    eff_sorted = fc.sort_candidates_for_final_choice(candidates, "efficiency")
-    assert eff_sorted[0]["candidate_id"] == "b"  # best fps/w first
-    # best_* returns the first candidate (in the given, already-sorted order)
-    # with a usable metric.
-    assert fc.best_final_choice_candidate_id(perf_sorted, "performance") == "b"
-    assert fc.best_final_choice_candidate_id(eff_sorted, "efficiency") == "b"
-    assert fc.best_final_choice_candidate_id([], "efficiency") == ""
-    assert fc.final_choice_sort_column_for_mode("performance") == fc.FINAL_CHOICE_FPS_SORT_COLUMN
+    for order in (candidates, candidates[::-1]):
+        ranked = fc.sort_candidates_for_final_choice(order, mode)
+        assert [row["candidate_id"] for row in ranked] == expected
+        assert fc.best_final_choice_candidate_id(ranked, mode) == expected[0]
+    assert fc.final_choice_sort_column_for_mode(mode) == column
+    assert fc.best_final_choice_candidate_id([], mode) == ""
     assert isinstance(fc.final_choice_sort_values(candidates[0]), list)
 
 

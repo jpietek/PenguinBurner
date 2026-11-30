@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "penguin-burner"
-version = "0.8.6"
+version = "0.9.0"
 description = "Automatic NVIDIA GPU undervolting, overclocking, and per-game tuning for Linux: one Auto-UV scan saves three verified tiers, adaptive switching by frame rate, a Steam, Lutris, Heroic and Faugus game library, and an in-game overlay with frame latency estimates"
 requires-python = ">=3.11"
 dynamic = ["readme"]
@@ -99,10 +99,10 @@ packages = [
   "auto_uv.probes",
   "auto_uv.run",
   "auto_uv.scan_mode",
+  "auto_uv.session",
   "auto_uv.shared",
   "stability",
   "stability.q2rtx",
-  "ui.features.auto_uv",
   "cli",
   "common",
   "curve_editors",
@@ -130,10 +130,12 @@ packages = [
   "ui.assets",
   "ui.components",
   "ui.controllers",
+  "ui.design",
   "ui.dialogs",
   "ui.features",
-  "ui.features.curves",
   "ui.features.integrations",
+  "ui.features.library",
+  "ui.features.overlay",
   "ui.features.profiles",
   "ui.features.tuning",
 ]
@@ -151,6 +153,11 @@ packages = [
 ]
 "ui.assets" = [
   "*.png",
+]
+"ui.design" = [
+  "pburn-design.json",
+  "fonts/*.ttf",
+  "fonts/OFL.txt",
 ]
 
 [tool.setuptools.data-files]

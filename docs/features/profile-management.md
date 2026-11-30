@@ -1,10 +1,14 @@
 # Profile Management
 
 Use **Profiles** to apply, verify, edit, export, and organize saved curves.
+Assign tiers here, then choose **Adaptive** and its target FPS for each game
+in [Game Library](game-library.md).
 
 ![Stored undervolt profiles](../assets/profiles-management.png)
 
 ## The table
+
+The table grows to nine rows. With more profiles, scroll inside the table.
 
 Rows show GPU identity, voltage, target and effective clocks, FPS/W, FPS, power,
 and memory offset. Sort columns to compare results. Verified profiles retain

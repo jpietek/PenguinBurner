@@ -43,6 +43,8 @@ from runtime.support.adaptive_target_fps import (
     MIN_ADAPTIVE_TARGET_FPS,
     adaptive_target_fps_from_env,
 )
+from ui.components.perf_entry import PerfEntryButton
+from ui.features.library.perf_source import RuntimePerfSource
 
 from .. import theme
 from ..assets import asset_image_path
@@ -261,6 +263,7 @@ class GameLibraryPanel:
         sources=None,
         gpu_choices=None,
         adaptive_available=None,
+        perf_source=None,
     ):
         self.QtCore = QtCore
         self.QtGui = QtGui
@@ -297,6 +300,7 @@ class GameLibraryPanel:
         self._adaptive_available = adaptive_available
         self._gpu_choices: tuple[object, ...] = ()
         self._games: tuple[LibraryGame, ...] = ()
+        self._perf_source = perf_source or RuntimePerfSource(self._game_for_key)
         self._selected_key = ""
         self._sort_mode = SORT_RECENT
         self._syncing = False
@@ -364,12 +368,10 @@ class GameLibraryPanel:
         layout.setContentsMargins(12, 18, 12, 12)
         layout.setSpacing(10)
 
-        header_row = QtWidgets.QHBoxLayout()
-        header_row.setSpacing(8)
-        self.library_label = QtWidgets.QLabel(library_header_text(self._sources))
-        self.library_label.setObjectName("libraryLabel")
-        header_row.addWidget(self.library_label)
-        header_row.addStretch(1)
+        from ui.components.page_header import PageHeader
+
+        header = PageHeader("Game Library", library_header_text(self._sources))
+        self.library_label = header.subtitle
         self.rescan_button = QtWidgets.QPushButton("Rescan")
         self.rescan_button.setToolTip(self._rescan_tooltip())
         self.rescan_button.clicked.connect(lambda _checked=False: self.rescan())
@@ -381,14 +383,14 @@ class GameLibraryPanel:
         self.write_action_button.clicked.connect(
             lambda _checked=False: self._run_write_action()
         )
-        header_row.addWidget(self.write_action_button)
+        header.add_action(self.write_action_button)
         self.rescan_spinner = make_spinner(
             QtCore=QtCore, QtGui=QtGui, QtWidgets=QtWidgets, size=16
         )
         self.rescan_spinner.hide()
-        header_row.addWidget(self.rescan_spinner)
-        header_row.addWidget(self.rescan_button)
-        layout.addLayout(header_row)
+        header.add_action(self.rescan_spinner)
+        header.add_action(self.rescan_button)
+        layout.addWidget(header)
 
         self.splitter = QtWidgets.QSplitter(QtCore.Qt.Horizontal)
         self.splitter.setObjectName("librarySplitter")
@@ -488,9 +490,9 @@ class GameLibraryPanel:
         pane_title.setObjectName("libraryPaneTitle")
         inner.addWidget(pane_title)
 
-        actions_row = self.QtWidgets.QHBoxLayout()
-        actions_row.setSpacing(6)
-        actions_row.addWidget(self.QtWidgets.QLabel("Sort"))
+        self.list_actions = self.QtWidgets.QHBoxLayout()
+        self.list_actions.setSpacing(6)
+        self.list_actions.addWidget(self.QtWidgets.QLabel("Sort"))
         self.sort_combo = self.QtWidgets.QComboBox()
         self.sort_combo.setObjectName("librarySort")
         for label, key in _SORT_LABELS:
@@ -499,8 +501,8 @@ class GameLibraryPanel:
         self.sort_combo.currentIndexChanged.connect(
             lambda _index: self._on_sort_changed()
         )
-        actions_row.addWidget(self.sort_combo)
-        actions_row.addStretch(1)
+        self.list_actions.addWidget(self.sort_combo)
+        self.list_actions.addStretch(1)
         self.all_games_button = self.QtWidgets.QToolButton()
         self.all_games_button.setObjectName("libraryAllGamesButton")
         self.all_games_button.setText("All games")
@@ -523,8 +525,8 @@ class GameLibraryPanel:
             self._bulk_menu_entries.append((entry, action, sources))
         menu.aboutToShow.connect(self._sync_bulk_menu)
         self.all_games_button.setMenu(menu)
-        actions_row.addWidget(self.all_games_button)
-        inner.addLayout(actions_row)
+        self.list_actions.addWidget(self.all_games_button)
+        inner.addLayout(self.list_actions)
 
         self.game_list = self.QtWidgets.QListWidget()
         self.game_list.setObjectName("gameList")
@@ -574,6 +576,8 @@ class GameLibraryPanel:
         self.metadata_label.setWordWrap(True)
         info_column.addWidget(self.metadata_label)
         hero.addLayout(info_column, 1)
+        self.perf_button = PerfEntryButton(self._perf_source)
+        hero.addWidget(self.perf_button, 0, self.QtCore.Qt.AlignTop)
         self.play_button = self.QtWidgets.QPushButton("Play")
         self.play_button.setObjectName("gamePlayButton")
         self.play_button.setProperty("playState", "idle")
@@ -721,6 +725,30 @@ class GameLibraryPanel:
             title="Overlay",
             subtitle="Draw the PenguinBurner overlay in this game.",
             control=self.overlay_switch,
+        )
+        self.telemetry_switch = make_toggle_switch(
+            QtCore=self.QtCore,
+            QtGui=self.QtGui,
+            QtWidgets=self.QtWidgets,
+            object_name="gameTelemetry",
+        )
+        self.telemetry_switch.toggled.connect(
+            lambda checked: self._on_telemetry(checked)
+        )
+        self.telemetry_switch.setToolTip(
+            wrapped_tooltip(
+                "Record a rolling 30-minute window of frametimes, clocks, power, "
+                "and the active tier while this game's profile runs. On by "
+                "default; turning it off stops new capture from the next launch."
+            )
+        )
+        preference_row(
+            QtWidgets=self.QtWidgets,
+            QtCore=self.QtCore,
+            rows_layout=ingame_rows,
+            title="Capture telemetry",
+            subtitle="Feeds this game's Game Perf Profile.",
+            control=self.telemetry_switch,
         )
         page.addWidget(self._ingame_group)
 
@@ -1268,24 +1296,27 @@ class GameLibraryPanel:
         if (launcher, ratio) in self._badges:
             return self._badges[(launcher, ratio)]
         source = self._by_launcher.get(launcher)
+        installed = getattr(source, "desktop_icon", None)
+        path = installed() if callable(installed) else None
+        candidate = self.QtGui.QPixmap(str(path)) if path else self.QtGui.QPixmap()
+        if candidate.isNull():
+            for name in getattr(source, "desktop_icon_names", ()):
+                candidate = self.QtGui.QIcon.fromTheme(name).pixmap(round(_BADGE * ratio))
+                if not candidate.isNull():
+                    break
+        if candidate.isNull():
+            asset = getattr(source, "icon_asset", "")
+            if asset:
+                candidate = self.QtGui.QPixmap(str(asset_image_path(asset)))
         pixmap = None
-        path = None
-        if source is not None:
-            installed = getattr(source, "desktop_icon", None)
-            path = installed() if callable(installed) else None
-            if path is None:
-                asset = getattr(source, "icon_asset", "")
-                path = asset_image_path(asset) if asset else None
-        if path is not None:
-            candidate = self.QtGui.QPixmap(str(path))
-            if not candidate.isNull():
-                pixmap = candidate.scaled(
-                    round(_BADGE * ratio),
-                    round(_BADGE * ratio),
-                    self.QtCore.Qt.KeepAspectRatio,
-                    self.QtCore.Qt.SmoothTransformation,
-                )
-                pixmap.setDevicePixelRatio(ratio)
+        if not candidate.isNull():
+            pixmap = candidate.scaled(
+                round(_BADGE * ratio),
+                round(_BADGE * ratio),
+                self.QtCore.Qt.KeepAspectRatio,
+                self.QtCore.Qt.SmoothTransformation,
+            )
+            pixmap.setDevicePixelRatio(ratio)
         self._badges[(launcher, ratio)] = pixmap
         return pixmap
 
@@ -1343,26 +1374,22 @@ class GameLibraryPanel:
         painter.end()
         return self.QtGui.QIcon(canvas)
 
-    @staticmethod
-    def _row_label(game: LibraryGame) -> str:
+    def _list_item(self, game: LibraryGame):
         mark = "●" if game.enabled else "○"
-        return f"{mark}  {game.name}"
+        item = self.QtWidgets.QListWidgetItem(f"{mark}  {game.name}")
+        item.setForeground(self.QtGui.QColor(theme.TEXT_STRONG if game.enabled else theme.TEXT_MUTED))
+        return item
 
     def _refresh_list(self) -> None:
         self._syncing = True
         try:
             self.game_list.clear()
             for game in self._games:
-                item = self.QtWidgets.QListWidgetItem(self._row_label(game))
+                item = self._list_item(game)
                 item.setData(self.QtCore.Qt.UserRole, game_key(game))
                 item.setSizeHint(self.QtCore.QSize(0, _ROW_HEIGHT))
                 item.setIcon(self._row_icon(game))
                 item.setToolTip(game_tooltip(game))
-                item.setForeground(
-                    self.QtGui.QColor(
-                        theme.TEXT_STRONG if game.enabled else theme.TEXT_MUTED
-                    )
-                )
                 self.game_list.addItem(item)
             placeholder = library_placeholder(
                 launcher_count=len(self._sources),
@@ -1441,6 +1468,7 @@ class GameLibraryPanel:
                 self._set_gated(False)
                 self.enable_switch.setEnabled(False)
                 self._sync_fields(None)
+                self.perf_button.sync("")
                 return
             setting = getattr(game.detail, "setting", None)
             self.title_label.setText(game.name)
@@ -1473,13 +1501,22 @@ class GameLibraryPanel:
             self.gpu_combo.setCurrentIndex(max(0, gpu_index))
 
             self.overlay_switch.setChecked(bool(getattr(setting, "overlay", False)))
+            self.telemetry_switch.setChecked(bool(getattr(setting, "telemetry", True)))
             self._sync_write_state(game)
             self._sync_fields(game)
 
             self._sync_adaptive_availability(getattr(setting, "gpu_uuid", "") or "")
             self._sync_play_button(game)
+            self._sync_perf_button(game)
         finally:
             self._syncing = False
+
+    def _sync_perf_button(self, game: LibraryGame | None) -> None:
+        setting = getattr(game.detail, "setting", None) if game is not None else None
+        self.perf_button.sync(
+            game_key(game) if game is not None else "",
+            capture=getattr(setting, "telemetry", None),
+        )
 
     def _sync_adaptive_availability(self, gpu_uuid: str) -> None:
         """Adaptive needs a supported renderer and an available GPU tier."""
@@ -1802,6 +1839,13 @@ class GameLibraryPanel:
             return
         self._write_async(
             self._selected_game(), "set_game_overlay", bool(overlay)
+        )
+
+    def _on_telemetry(self, telemetry: bool) -> None:
+        if self._syncing:
+            return
+        self._write_async(
+            self._selected_game(), "set_game_telemetry", bool(telemetry)
         )
 
     # -- library-wide actions -------------------------------------------------
@@ -2618,6 +2662,8 @@ class GameLibraryPanel:
                     track.warning = ""
                     track.note = "Game status is unconfirmed. Refresh status before launching again."
         self._sync_play_button(self._selected_game())
+        # A running game's ring grows while its row stays unchanged.
+        self._sync_perf_button(self._selected_game())
 
     def _state_message(self, key: str, event: str) -> None:
         game = self._game_for_key(key)

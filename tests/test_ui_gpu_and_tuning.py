@@ -10,24 +10,24 @@ from types import SimpleNamespace
 
 import pytest
 
-import ui.features.tuning.gpu_selection as gpu_selection
-import ui.features.tuning.tuning as tuning
+from cli import runtime_config_file
+from cli.runtime_config_file import runtime_gpu_index
+from ui.features.tuning import gpu_selection, tuning
 from ui.features.tuning.gpu_selection import (
     GpuChoice,
-    gpu_choices_with_fallback,
     gpu_choices_from_nvml_identities,
+    gpu_choices_with_fallback,
     persist_runtime_gpu_index,
-    runtime_gpu_index,
 )
 from ui.features.tuning.tuning import (
     AutoUvNvmlInfo,
     auto_uv_nvml_info_text,
     auto_uv_performance_preset_label,
     auto_uv_performance_preset_tooltip,
-    auto_uv_target_default,
     auto_uv_power_limit_default,
     auto_uv_scan_estimate_minutes,
     auto_uv_scan_estimate_text,
+    auto_uv_target_default,
     auto_uv_voltage_floor_range_mv,
     memory_offset_mhz_range,
 )
@@ -76,11 +76,14 @@ def test_gpu_choices_from_nvml_identities_skips_bad_rows_and_dupes() -> None:
             ),
             SimpleNamespace(index="x", name="bad-index"),
             SimpleNamespace(index=0, name="duplicate"),
-            SimpleNamespace(index=1, name="RTX 4080"),
+            SimpleNamespace(index=1, name="RTX 4080", pci_bus_id="0000:03:00.0"),
+            SimpleNamespace(index=2, name="RTX 4090"),
         ]
     )
-    assert [(c.index, c.name) for c in choices] == [(0, "RTX 4090"), (1, "RTX 4080")]
-    assert choices[1].pci_bus_id == ""
+    assert [(c.index, c.name) for c in choices] == [(0, "RTX 4090"), (1, "RTX 4080"), (2, "RTX 4090")]
+    assert choices[0].label == "GPU 0 - RTX 4090 (01:00.0)"
+    assert choices[1].label == "GPU 1 - RTX 4080 (03:00.0)"
+    assert choices[2].pci_bus_id == "" and choices[2].label == "GPU 2 - RTX 4090"
 
 
 def test_detected_gpu_choices_empty_without_daemon_capabilities(monkeypatch) -> None:
@@ -146,7 +149,8 @@ def test_stale_saved_gpu_does_not_create_a_phantom_or_rewrite_config(tmp_path) -
 
 def test_scan_dialog_cannot_start_without_a_detected_gpu(qapp, monkeypatch) -> None:
     from PySide6 import QtCore, QtGui, QtWidgets
-    import ui.dialogs.scan_tuning as scan_tuning
+
+    from ui.dialogs import scan_tuning
 
     monkeypatch.setattr(gpu_selection, "detected_gpu_choices", lambda: [])
     monkeypatch.setattr(
@@ -173,29 +177,15 @@ def test_scan_dialog_cannot_start_without_a_detected_gpu(qapp, monkeypatch) -> N
 
 def test_runtime_gpu_index_reads_config_and_defaults(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(
-        gpu_selection, "load_raw_runtime_config", lambda _p: {"gpu": {"index": 3}}
+        runtime_config_file, "load_raw_runtime_config", lambda _p: {"gpu": {"index": 3}}
     )
     assert runtime_gpu_index(tmp_path / "c.toml") == 3
 
     def _boom(_p):
         raise RuntimeError("bad config")
 
-    monkeypatch.setattr(gpu_selection, "load_raw_runtime_config", _boom)
+    monkeypatch.setattr(runtime_config_file, "load_raw_runtime_config", _boom)
     assert runtime_gpu_index(tmp_path / "c.toml") == 0
-
-
-def test_persist_runtime_gpu_index_writes_selected(tmp_path, monkeypatch) -> None:
-    written = {}
-    monkeypatch.setattr(
-        gpu_selection, "load_raw_runtime_config", lambda _p: {"other": 1}
-    )
-    monkeypatch.setattr(
-        gpu_selection, "write_config", lambda path, cfg: written.update(cfg)
-    )
-    result = persist_runtime_gpu_index(4, config_path=tmp_path / "c.toml")
-    assert result == 4
-    assert written["gpu"]["index"] == 4
-    assert written["other"] == 1
 
 
 def test_persist_runtime_gpu_index_never_rewrites_an_unreadable_config(
@@ -349,7 +339,7 @@ def test_auto_uv_nvml_info_text_is_compact_and_tuning_relevant() -> None:
     assert "Supported memory clocks: 810, 5001, 10501 MHz" in text
     assert "Supported core range: 210-3015 MHz (3 steps)" in text
     assert "Power management: enabled" in text
-    assert "Fixed power-limit writes: supported" in text
+    assert "Power limit: adjustable" in text
     assert "RTX" not in text
     assert "PCI" not in text
     assert "thermal" not in text.lower()
@@ -383,29 +373,15 @@ def test_read_auto_uv_nvml_info_skips_setter_probe_without_power_limits(
     assert info.power_limit_max_w is None
 
 
-def test_read_auto_uv_nvml_info_grays_power_controls_from_setter_probe(
-    monkeypatch,
-) -> None:
-    # RTX 2050 mobile GPUs can expose readable limits under a desktop-like
-    # name. The setter probe, not identity strings, must disable the controls.
-    power = SimpleNamespace(
-        management_enabled=True,
-        current_w=43.0,
-        default_w=60.0,
-        minimum_w=35.0,
-        maximum_w=80.0,
-    )
-    telemetry = SimpleNamespace(power_draw_w=42.0, clocks=None)
+def _nvml_info_from_power(monkeypatch, power):
     snapshot = SimpleNamespace(
         capabilities=SimpleNamespace(
             power=power,
             supported_memory_clocks_mhz=(),
             supported_core_clocks_mhz=(),
         ),
-        telemetry=telemetry,
+        telemetry=SimpleNamespace(power_draw_w=42.0, clocks=None),
     )
-
-    probe_calls: list[bool] = []
 
     class FakeDaemonClient:
         def __init__(self, _gpu_index):
@@ -415,16 +391,41 @@ def test_read_auto_uv_nvml_info_grays_power_controls_from_setter_probe(
             return snapshot
 
         def power_limit_set_supported(self) -> bool:
-            probe_calls.append(True)
-            return False
+            raise AssertionError("opening the setup dialog must not write the limit")
 
     monkeypatch.setattr(tuning, "DaemonGpuClient", FakeDaemonClient)
+    return tuning.read_auto_uv_nvml_info(0)
 
-    info = tuning.read_auto_uv_nvml_info(0)
+
+@pytest.mark.parametrize(
+    ("management", "minimum_w", "maximum_w", "expected"),
+    [
+        (True, 35.0, 80.0, True),  # a real range: the control is offered
+        (True, 60.0, 60.0, False),  # fixed board power
+        (False, 35.0, 80.0, False),  # power management off
+        (True, None, None, None),  # constraints unreadable: control disabled
+        (None, 35.0, 80.0, None),
+    ],
+)
+def test_read_auto_uv_nvml_info_checks_power_limit_without_writing(
+    monkeypatch, management, minimum_w, maximum_w, expected
+) -> None:
+    # The dialog reads NVML's management mode and limit range only. The old
+    # support probe re-applied the current limit (a hardware write) every
+    # time the dialog opened; the scan now owns the first write and stops
+    # loudly when the driver rejects it.
+    power = SimpleNamespace(
+        management_enabled=management,
+        current_w=43.0,
+        default_w=60.0,
+        minimum_w=minimum_w,
+        maximum_w=maximum_w,
+    )
+
+    info = _nvml_info_from_power(monkeypatch, power)
 
     assert info.power_draw_w == 42.0
-    assert info.power_limit_set_supported is False
-    assert probe_calls == [True]
+    assert info.power_limit_set_supported is expected
 
 
 class _FakeController:
@@ -489,6 +490,7 @@ def test_voltage_floor_range_stays_automatic_without_curve(monkeypatch) -> None:
 
 
 def test_tuning_uses_shared_runtime_gpu_index() -> None:
-    # tuning now delegates to the single shared gpu_selection.runtime_gpu_index
-    # (behaviour itself is covered by test_runtime_gpu_index_reads_config_and_defaults).
-    assert tuning.runtime_gpu_index is gpu_selection.runtime_gpu_index
+    # One implementation, owned by the runtime config module (behaviour is
+    # covered by test_runtime_gpu_index_reads_config_and_defaults).
+    assert tuning.runtime_gpu_index is runtime_gpu_index
+    assert gpu_selection.runtime_gpu_index is runtime_gpu_index

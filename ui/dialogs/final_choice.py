@@ -1,10 +1,6 @@
 from __future__ import annotations
 
-from auto_uv.scan_mode.auto_uv_mode import (
-    AUTO_UV_MODE_PERFORMANCE,
-    normalize_auto_uv_mode,
-)
-from ui.features.auto_uv.final_choice_ranking import (
+from auto_uv.final_verification.final_choice_ranking import (
     FINAL_CHOICE_DEFAULT_SORT_COLUMN,
     FINAL_CHOICE_FPS_SORT_COLUMN,
     FINAL_CHOICE_FPSW_SORT_COLUMN,
@@ -19,13 +15,18 @@ from ui.features.auto_uv.final_choice_ranking import (
     numeric_sort_value,
     sort_candidates_for_final_choice,
 )
-
-from ..components.profile_list import (
-    _format_profile_metric_with_delta,
-    _paint_profile_delta_item,
-    _profile_base_metric,
+from auto_uv.scan_mode.auto_uv_mode import (
+    AUTO_UV_MODE_PERFORMANCE,
+    normalize_auto_uv_mode,
 )
-from ..components.table_sizing import set_header_fit_column_widths
+from profiles.uv.profile_presentation import (
+    format_number,
+    format_profile_metric_with_delta,
+    metric_delta_percent,
+    profile_base_metric,
+)
+
+from .. import theme
 from ..constants import (
     DEFAULT_FINAL_VERIFICATION_DURATION_S,
     MAX_FINAL_VERIFICATION_DURATION_S,
@@ -145,8 +146,6 @@ def select_final_candidate(
     else:
         window_title = "Choose Final verification candidate"
     dialog.setWindowTitle(window_title)
-    dialog.setMinimumWidth(900)
-    dialog.setMinimumHeight(360)
     layout = QtWidgets.QVBoxLayout(dialog)
 
     label_text = final_choice_intro_text(
@@ -249,6 +248,7 @@ def select_final_candidate(
     layout.addWidget(buttons)
     use_button.setDefault(True)
 
+    _fit_choice_dialog(dialog, table)
     if dialog.exec() != QtWidgets.QDialog.Accepted:
         return None, _seconds(duration_spin.value()), rejected_action["value"]
     selected_rows = table.selectionModel().selectedRows(0)
@@ -316,6 +316,40 @@ def final_choice_intro_text(
     )
 
 
+def _fit_choice_dialog(dialog, table):
+    """Fit the visible columns and as many candidate rows as the screen allows."""
+    dialog.ensurePolished()
+    header = table.horizontalHeader()
+    last = header.count() - 1
+    frame = 2 * table.frameWidth()
+    widths = sum(header.sectionSize(col) for col in range(last) if not header.isSectionHidden(col))
+    status_width = max(header.sectionSizeFromContents(last).width(), table.sizeHintForColumn(last))
+    margins = dialog.layout().contentsMargins()
+    content_width = widths + status_width + frame + margins.left() + margins.right()
+    width = max(1040, content_width + 24)
+    screen = dialog.screen()
+    available = screen.availableGeometry() if screen is not None else None
+    if available is not None:
+        width = min(width, int(available.width() * 0.95))
+
+    chrome = header.sizeHint().height() + frame + 2
+    if width < content_width:
+        chrome += table.horizontalScrollBar().sizeHint().height()
+    full = chrome + table.verticalHeader().length()
+    table.setFixedHeight(full)
+    height = (
+        dialog.heightForWidth(width) if dialog.hasHeightForWidth() else dialog.sizeHint().height()
+    )
+    table.setMinimumHeight(min(full, chrome + 6 * table.verticalHeader().defaultSectionSize()))
+    if available is not None:
+        height = min(height, int(available.height() * 0.9))
+    dialog.resize(width, height)
+    if available is not None:
+        bounds = dialog.frameGeometry()
+        bounds.moveCenter(available.center())
+        dialog.move(bounds.topLeft())
+
+
 def create_final_choice_table(
     *,
     QtCore,
@@ -338,25 +372,15 @@ def create_final_choice_table(
     header = table.horizontalHeader()
     header.setHighlightSections(False)
     header.setSectionsClickable(True)
-    set_header_fit_column_widths(
-        table,
-        {
-            0: 62,
-            1: 108,
-            2: 88,
-            3: 128,
-            4: 154,
-            5: 134,
-            6: 92,
-            7: 104,
-            8: 128,
-        },
-        QtCore=QtCore,
-        padding=34,
-    )
+    from ui.components.table_style import apply_table_spec
+
+    apply_table_spec(table)
+    table.setWordWrap(False)
+    table.verticalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Fixed)
+    header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+    header.setStretchLastSection(True)
     if not final_choice_shows_oc_column(auto_uv_mode):
         table.setColumnHidden(2, True)
-    header.setStretchLastSection(True)
 
     for row, candidate in enumerate(candidates):
         candidate_id = str(candidate.get("candidate_id", ""))
@@ -397,7 +421,7 @@ def create_final_choice_table(
                     item,
                     QtGui,
                     candidate.get("efficiency_fps_per_w"),
-                    _profile_base_metric(candidate, "efficiency_fps_per_w"),
+                    profile_base_metric(candidate, "efficiency_fps_per_w"),
                     label="FPS/W",
                 )
             if QtGui is not None and column == FINAL_CHOICE_FPS_SORT_COLUMN:
@@ -405,7 +429,7 @@ def create_final_choice_table(
                     item,
                     QtGui,
                     candidate.get("avg_fps"),
-                    _profile_base_metric(candidate, "avg_fps"),
+                    profile_base_metric(candidate, "avg_fps"),
                     label="FPS",
                 )
             if QtGui is not None and column == 6:
@@ -413,7 +437,7 @@ def create_final_choice_table(
                     item,
                     QtGui,
                     candidate.get("avg_power_w"),
-                    _profile_base_metric(candidate, "avg_power_w"),
+                    profile_base_metric(candidate, "avg_power_w"),
                     label="Power W",
                     lower_is_better=True,
                 )
@@ -435,9 +459,9 @@ def _candidate_metric_text(
     precision: int,
     lower_is_better: bool = False,
 ) -> str:
-    return _format_profile_metric_with_delta(
+    return format_profile_metric_with_delta(
         candidate.get(metric),
-        _profile_base_metric(candidate, metric),
+        profile_base_metric(candidate, metric),
         precision=precision,
         lower_is_better=lower_is_better,
     )
@@ -573,3 +597,63 @@ def _minutes(seconds: int) -> int:
 
 def _seconds(minutes: int) -> int:
     return max(60, int(minutes) * 60)
+
+
+# Candidate metric deltas against the stock baseline: green better, red worse.
+GOOD_DELTA_COLOR = theme.GOOD
+BAD_DELTA_COLOR = theme.ERROR
+
+
+def _profile_metric_delta_color(
+    current,
+    baseline,
+    *,
+    lower_is_better: bool = False,
+) -> str:
+    delta = metric_delta_percent(
+        current,
+        baseline,
+    )
+    if delta is None:
+        return ""
+    improved = delta < -0.005 if lower_is_better else delta > 0.005
+    regressed = delta > 0.005 if lower_is_better else delta < -0.005
+    if improved:
+        return GOOD_DELTA_COLOR
+    if regressed:
+        return BAD_DELTA_COLOR
+    return ""
+
+
+def _paint_profile_delta_item(
+    item,
+    QtGui,
+    current,
+    baseline,
+    *,
+    label: str,
+    lower_is_better: bool = False,
+) -> None:
+    color = _profile_metric_delta_color(
+        current,
+        baseline,
+        lower_is_better=lower_is_better,
+    )
+    delta = metric_delta_percent(
+        current,
+        baseline,
+    )
+    if delta is None:
+        return
+    if color:
+        item.setForeground(QtGui.QColor(color))
+    base_text = format_number(baseline, precision=2)
+    if lower_is_better:
+        comparison_text = "lower" if delta < 0.0 else "higher"
+        if label == "Power W" and delta < 0.0:
+            comparison_text = "saved"
+        item.setToolTip(
+            f"{label} {delta:+.2f}% {comparison_text} vs base {base_text}"
+        )
+    else:
+        item.setToolTip(f"{label} {delta:+.2f}% vs base {base_text}")

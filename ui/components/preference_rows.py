@@ -24,35 +24,32 @@ TITLE_SUBTITLE_GAP = 4
 ROW_CONTROL_GAP = 16
 
 
-def preference_group(*, QtWidgets, heading: str = ""):
-    """A heading plus the card its rows go in.
-
-    Returns ``(container, rows_layout)``. The heading sits *outside* the card,
-    as an overline, so the card's own edge stays the boundary of the group.
-    """
-    container = QtWidgets.QWidget()
-    outer = QtWidgets.QVBoxLayout(container)
-    outer.setContentsMargins(0, 0, 0, 0)
-    outer.setSpacing(8)
-
-    if heading:
-        # Spaced caps make an overline that marks a section without competing
-        # with the row titles under it. Done here because Qt style sheets
-        # support neither text-transform nor letter-spacing.
-        label = QtWidgets.QLabel(" ".join(heading.upper()))
-        label.setObjectName("prefGroupHeading")
-        label.setProperty("headingText", heading)
-        outer.addWidget(label)
-
+def preference_group(*, QtWidgets, heading: str = "", detail=None, action=None):
+    """Build a card with an optional heading and a layout for its setting rows."""
     card = QtWidgets.QFrame()
     card.setObjectName("prefGroupCard")
-    rows = QtWidgets.QVBoxLayout(card)
-    # Zero padding: each row supplies its own, so a row's hover and separator
-    # can run the full width of the card instead of stopping short of it.
-    rows.setContentsMargins(0, 0, 0, 0)
+    column = QtWidgets.QVBoxLayout(card)
+    column.setContentsMargins(0, 0, 0, 0)
+    column.setSpacing(0)
+    if heading:
+        head = QtWidgets.QWidget()
+        head.setObjectName("cardHead")
+        header = QtWidgets.QHBoxLayout(head)
+        header.setContentsMargins(16, 14, 16, 10)
+        header.setSpacing(8)
+        label = QtWidgets.QLabel(heading)
+        label.setObjectName("cardHeading")
+        header.addWidget(label)
+        if detail is not None:
+            header.addWidget(detail)
+        header.addStretch(1)
+        if action is not None:
+            header.addWidget(action)
+        column.addWidget(head)
+    rows = QtWidgets.QVBoxLayout()
     rows.setSpacing(0)
-    outer.addWidget(card)
-    return container, rows
+    column.addLayout(rows)
+    return card, rows
 
 
 def preference_row(

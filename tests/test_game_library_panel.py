@@ -482,6 +482,20 @@ def test_both_launchers_land_on_one_list(qapp) -> None:
     assert any("Shadows" in label for label in labels)
 
 
+def test_the_telemetry_switch_writes_through_the_owning_launcher(qapp) -> None:
+    sources = _steam_and_lutris()
+    panel = _panel(qapp, sources)
+    panel.ensure_scanned()
+    panel._select_key("lutris:27")
+    assert panel.telemetry_switch.isChecked()  # capture is on by default
+
+    panel.telemetry_switch.setChecked(False)
+    _finish_worker(qapp, panel, "_setting_thread")
+
+    lutris = next(source for source in sources if source.launcher_id == "lutris")
+    assert ("set_game_telemetry", "27", False) in lutris.manager.calls
+
+
 def test_every_row_carries_its_launcher_badge(qapp) -> None:
     """The maintainer's ask: a small mark saying which launcher a game is from.
 
@@ -659,11 +673,11 @@ def test_the_settings_groups_keep_their_order(qapp) -> None:
     panel = _panel(qapp, _steam_and_lutris())
 
     headings = [
-        widget.property("headingText")
+        widget.text()
         for widget in panel.details_scroll.widget().findChildren(
             panel.QtWidgets.QLabel
         )
-        if widget.objectName() == "prefGroupHeading"
+        if widget.objectName() == "cardHeading"
     ]
 
     assert headings == ["PenguinBurner", "Tuning", "In game", "Launch command"]
@@ -995,7 +1009,9 @@ def test_the_badge_prefers_the_launchers_own_installed_icon(qapp, tmp_path) -> N
 
     steam, lutris = _steam_and_lutris()
     steam.desktop_icon = lambda: icon
-    lutris.desktop_icon = lambda: None  # no Lutris installed here
+    broken_icon = tmp_path / "lutris.png"
+    broken_icon.write_bytes(b"invalid image")
+    lutris.desktop_icon = lambda: broken_icon
     panel = _panel(qapp, (steam, lutris))
 
     installed = panel._launcher_badge("steam")
@@ -1003,7 +1019,7 @@ def test_the_badge_prefers_the_launchers_own_installed_icon(qapp, tmp_path) -> N
 
     assert installed is not None
     assert installed.toImage().pixelColor(4, 4).name() == "#ff0000"
-    # The shipped asset still answers for the launcher that has no icon here.
+    # The shipped asset still renders if the installed file cannot be decoded.
     assert shipped is not None
 
 

@@ -58,12 +58,15 @@ from overlay.style import (
 )
 from ui.dialogs.overlay_shortcuts import overlay_shortcuts_dialog
 
-from .overlay_preview import overlay_preview_class
+from .overlay_preview import MAX_PREVIEW_H, overlay_preview_class
 from .preference_rows import preference_group, preference_row
 from .toggle_switch import make_toggle_switch, toggle_state_text
 
 LIVE_PREVIEW_START = "Live preview"
 LIVE_PREVIEW_STOP = "Stop preview"
+LIVE_PREVIEW_RUNNING = (
+    "Live preview running. It follows these settings as you change them."
+)
 
 LAYOUT_LABELS = {
     "hud": "HUD",
@@ -135,6 +138,8 @@ def _qt_gui_module(QtWidgets):
 
 
 class OverlayConfigPanel:
+    running_tier = ""
+
     def __init__(self, *, QtCore, QtWidgets, config_path: str | Path | None = None):
         self.QtCore = QtCore
         self.QtWidgets = QtWidgets
@@ -255,10 +260,7 @@ class OverlayConfigPanel:
         self.scale_control.setToolTip(
             "Overlay scale, on top of automatic sizing for the game's resolution."
         )
-        preview_class = overlay_preview_class(
-            QtCore, _qt_gui_module(QtWidgets), QtWidgets
-        )
-        self.preview = preview_class()
+        self.preview = self._preview_widget_class()()
         self.preview.setObjectName("overlayPreviewCanvas")
         self.live_button = QtWidgets.QPushButton(LIVE_PREVIEW_START)
         self.live_button.setObjectName("overlayLivePreviewButton")
@@ -270,6 +272,12 @@ class OverlayConfigPanel:
         self.status_label.setObjectName("overlayConfigStatus")
         self.status_label.setWordWrap(True)
         self.status_label.hide()
+
+    def _preview_widget_class(self):
+        """The HUD preview widget class; a page may paint its own scene."""
+        return overlay_preview_class(
+            self.QtCore, _qt_gui_module(self.QtWidgets), self.QtWidgets
+        )
 
     def _label(self, text, name="overlayMuted"):
         widget = self.QtWidgets.QLabel(text)
@@ -289,132 +297,106 @@ class OverlayConfigPanel:
         root = self.widget
         _, MetricLabel = _panel_widget_classes(QtCore, QtWidgets)
         outer = QtWidgets.QVBoxLayout(root)
-        outer.setContentsMargins(24, 20, 24, 16)
-        outer.setSpacing(20)
-        header = QtWidgets.QHBoxLayout()
-        titles = QtWidgets.QVBoxLayout()
-        titles.setSpacing(4)
-        titles.addWidget(self._label("Overlay", "overlayPageTitle"))
-        titles.addWidget(self._label("Choose how your performance overlay looks."))
-        header.addLayout(titles, 1)
-        header.addWidget(self.shortcuts_button)
-        header.addSpacing(12)
+        outer.setContentsMargins(0, 0, 0, 0)
+        from ui.components.page_header import PAGE_MARGINS, PageHeader
+        from ui.design.style import GAP
+
+        header = PageHeader("In-Game Overlay", "Choose how your performance overlay looks.")
+        header.add_action(self.shortcuts_button)
         self.enabled_state_label.setObjectName("overlayMuted")
-        header.addWidget(self.enabled_state_label)
-        header.addWidget(self.enabled_switch)
-        outer.addLayout(header)
+        header.add_action(self.enabled_state_label)
+        header.add_action(self.enabled_switch)
+        content = QtWidgets.QWidget()
+        content.setObjectName("overlayPage")
+        column = QtWidgets.QVBoxLayout(content)
+        column.setContentsMargins(*PAGE_MARGINS)
+        column.setSpacing(GAP["md"])
+        column.addWidget(header)
+        column.addWidget(self.status_label)
 
         self._options_scroll = QtWidgets.QScrollArea()
         self._options_scroll.setObjectName("overlayOptionsScroll")
         self._options_scroll.setWidgetResizable(True)
         self._options_scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
         self._options_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        self.page = QtWidgets.QWidget()
-        self.page.setObjectName("overlayPage")
-        self.grid = QtWidgets.QGridLayout(self.page)
-        self.grid.setContentsMargins(0, 0, 8, 0)
+        grid_page = QtWidgets.QWidget()
+        grid_page.setObjectName("overlayGrid")
+        self.grid = QtWidgets.QGridLayout(grid_page)
+        self.grid.setContentsMargins(0, 0, 0, 0)
         self.grid.setHorizontalSpacing(20)
         self.grid.setVerticalSpacing(20)
-        self._options_scroll.setWidget(self.page)
+        column.addWidget(grid_page, 1)
+        self._options_scroll.setWidget(content)
         outer.addWidget(self._options_scroll, 1)
 
         self.appearance, appearance = self._column()
         preview_frame = QtWidgets.QFrame()
         preview_frame.setObjectName("overlayPreviewCard")
         preview_layout = QtWidgets.QVBoxLayout(preview_frame)
-        preview_layout.setContentsMargins(12, 10, 12, 12)
-        preview_layout.setSpacing(8)
-        preview_layout.addWidget(self._label("Preview", "prefRowTitle"))
+        preview_layout.setContentsMargins(16, 14, 16, 16)
+        preview_layout.setSpacing(12)
+        preview_layout.addWidget(self._label("Preview", "overlayPreviewTitle"))
         self.preview.setMinimumSize(0, 190)
-        self.preview.setMaximumSize(16777215, 205)
+        self.preview.setMaximumHeight(MAX_PREVIEW_H)
+        self.preview.setAccessibleName("Illustrative overlay preview")
         preview_layout.addWidget(self.preview)
         preview_footer = QtWidgets.QHBoxLayout()
-        preview_footer.addWidget(
-            self._label(
-                "Illustrative preview · sample readings", "overlayPreviewCaption"
-            ),
-            1,
+        self.preview_caption_label = self._label(
+            "Illustrative preview · sample readings", "overlayPreviewCaption"
         )
+        preview_footer.addWidget(self.preview_caption_label, 1)
         preview_footer.addWidget(self.live_button)
         preview_layout.addLayout(preview_footer)
         appearance.addWidget(preview_frame)
 
-        scale_control = self.scale_control
-
-        group, rows = preference_group(QtWidgets=QtWidgets, heading="Appearance")
-        controls = [
+        appearance_controls = [
             ("Position", self.position_combo),
-            ("Scale", scale_control),
+            ("Scale", self.scale_control),
             ("Background opacity", self.opacity_control),
             ("Layout", self.layout_combo),
             ("Frame timing graphs", self.graph_mode_combo),
             ("Font", self.font_combo),
         ]
-        control_width = max(
-            180, *(control.sizeHint().width() for _, control in controls)
-        )
-        for title, control in controls:
-            control.setFixedWidth(control_width)
-            row = preference_row(
-                QtWidgets=QtWidgets,
-                QtCore=QtCore,
-                rows_layout=rows,
-                title=title,
-                control=control,
-            )
-            row.layout().setContentsMargins(14, 5, 14, 5)
-            row.property("titleLabel").setWordWrap(True)
-            row.property("titleLabel").setToolTip(control.toolTip())
-        appearance.addWidget(group)
-        group, rows = preference_group(QtWidgets=QtWidgets, heading="Behaviour")
-        for title, control in [
-            ("Preset", self.detail_combo),
-            ("Refresh interval", self.update_interval_spin),
-        ]:
-            control.setFixedWidth(control_width)
-            row = preference_row(
-                QtWidgets=QtWidgets,
-                QtCore=QtCore,
-                rows_layout=rows,
-                title=title,
-                control=control,
-            )
-            row.layout().setContentsMargins(14, 5, 14, 5)
-            row.property("titleLabel").setWordWrap(True)
-            row.property("titleLabel").setToolTip(control.toolTip())
-        appearance.addWidget(group)
+        behaviour_controls = [
+            ("Preset", self.detail_combo), ("Refresh interval", self.update_interval_spin),
+        ]
+        control_width = max(180, *(control.sizeHint().width() for _, control in appearance_controls))
+        for heading, controls in (
+            ("Appearance", appearance_controls), ("Behaviour", behaviour_controls),
+        ):
+            group, rows = preference_group(QtWidgets=QtWidgets, heading=heading)
+            for title, control in controls:
+                control.setFixedWidth(control_width)
+                row = preference_row(
+                    QtWidgets=QtWidgets, QtCore=QtCore, rows_layout=rows,
+                    title=title, control=control,
+                )
+                row.layout().setContentsMargins(16, 5, 16, 5)
+                label = row.property("titleLabel")
+                label.setWordWrap(True)
+                label.setToolTip(control.toolTip())
+            if heading == "Behaviour":
+                note = "Changes save to overlay.toml right away, and running games update live."
+                rows.addWidget(self._label(note, "overlayNote"))
+            appearance.addWidget(group)
         appearance.addStretch(1)
 
         self.metrics_a, metrics_a = self._column()
         self.metrics_b, metrics_b = self._column()
-        self.metric_groups = []
-        self.metric_views = []
         self.editing_sections = set()
         self.section_edit_buttons = {}
         self.metric_infos = {}
         self.item_title_labels = {}
-        for title, items in OVERLAY_ITEM_SECTIONS:
-            group, rows = preference_group(QtWidgets=QtWidgets, heading=title)
-            outer_group = group.layout()
-            group_heading = outer_group.takeAt(0).widget()
-            group_header = QtWidgets.QHBoxLayout()
-            group_header.setContentsMargins(0, 0, 0, 0)
-            group_header.setSpacing(8)
-            group_header.addWidget(group_heading)
+        for index, (title, items) in enumerate(OVERLAY_ITEM_SECTIONS):
             count_label = self._label("", "overlayMetricCount")
-            group_header.addWidget(count_label)
-            group_header.addStretch(1)
             edit = QtWidgets.QPushButton("Edit")
             edit.setObjectName("overlayEditMetrics")
             edit.setAccessibleName(f"Edit {title.lower()} metrics")
-            group_header.addWidget(edit)
-            outer_group.insertLayout(0, group_header)
+            group, rows = preference_group(QtWidgets=QtWidgets, heading=title, detail=count_label, action=edit)
             empty = self._label("No metrics selected.", "overlayEmptyMetrics")
             rows.addWidget(empty)
             self.section_count_labels[title] = count_label
             self.section_empty_labels[title] = empty
-            self.metric_views.append((title, items, rows, empty, count_label, {}))
-            metric_rows = self.metric_views[-1][-1]
             self.section_edit_buttons[title] = edit
             edit.clicked.connect(
                 lambda _checked=False, section=title: self._toggle_section_edit(section)
@@ -456,7 +438,7 @@ class OverlayConfigPanel:
                 row = QtWidgets.QFrame()
                 row.setObjectName("prefRow")
                 layout = QtWidgets.QHBoxLayout(row)
-                layout.setContentsMargins(14, 12, 14, 12)
+                layout.setContentsMargins(16, 12, 16, 12)
                 layout.setSpacing(14)
                 layout.addWidget(checkbox)
                 metric_label = MetricLabel(METRICS[key].label, checkbox)
@@ -464,25 +446,19 @@ class OverlayConfigPanel:
                 layout.addWidget(metric_label, 1)
                 layout.addWidget(sample, 0)
                 info = self._info_button(METRICS[key].tooltip)
-                info.setFixedSize(16, 16)
+                info.setFixedSize(20, 20)
                 self.metric_infos[key] = info
                 layout.addWidget(info)
                 rows.addWidget(row)
-                metric_rows[key] = row
                 self.item_rows[key] = row
                 checkbox.toggled.connect(
                     lambda _checked=False: self._refresh_metric_sections()
                 )
-            self.metric_groups.append(group)
-        metrics_a.addWidget(self.metric_groups[0])
-        metrics_a.addWidget(self.metric_groups[2])
+            (metrics_a, metrics_b)[index % 2].addWidget(group)
         metrics_a.addStretch(1)
-        metrics_b.addWidget(self.metric_groups[1])
-        metrics_b.addWidget(self.metric_groups[3])
         metrics_b.addStretch(1)
         self._layout_columns = 0
         self._reflow_columns(1300)
-        outer.addWidget(self.status_label)
 
     def _toggle_section_edit(self, title):
         if title in self.editing_sections:
@@ -492,17 +468,18 @@ class OverlayConfigPanel:
         self._refresh_metric_sections()
 
     def _refresh_metric_sections(self):
-        for title, items, _layout, empty, count_label, metric_rows in self.metric_views:
+        for title, items in OVERLAY_ITEM_SECTIONS:
             editing = title in self.editing_sections
             selected = [key for key in items if self.item_checkboxes[key].isChecked()]
-            count_label.setText(f"{len(selected)} selected")
+            self.section_count_labels[title].setText(f"{len(selected)} selected")
             self.section_edit_buttons[title].setText("Done" if editing else "Edit")
             self.section_edit_buttons[title].setAccessibleName(
                 f"{'Finish editing' if editing else 'Edit'} {title.lower()} metrics"
             )
-            empty.setVisible(not selected and not editing)
+            self.section_empty_labels[title].setVisible(not selected and not editing)
             visible = list(items) if editing else selected
-            for key, row in metric_rows.items():
+            for key in items:
+                row = self.item_rows[key]
                 row.setVisible(key in visible)
                 self.item_checkboxes[key].setVisible(editing)
                 self.metric_infos[key].setVisible(editing)
@@ -516,9 +493,12 @@ class OverlayConfigPanel:
                 row.style().unpolish(row)
                 row.style().polish(row)
 
+    def _column_count(self, width):
+        return 3 if width >= 1238 else 2 if width >= 888 else 1
+
     def _reflow_columns(self, width):
-        QtCore = self.QtCore
-        mode = 3 if width >= 1238 else 2 if width >= 888 else 1
+        top = self.QtCore.Qt.AlignTop
+        mode = self._column_count(width)
         if mode == self._layout_columns:
             return
         self._layout_columns = mode
@@ -526,23 +506,24 @@ class OverlayConfigPanel:
             self.grid.removeWidget(widget)
         for i in range(3):
             self.grid.setColumnStretch(i, 0)
-            self.grid.setColumnMinimumWidth(i, 0)
+            self.grid.setRowStretch(i, 0)
         self.grid.addWidget(
-            self.appearance, 0, 0, 1 if mode != 2 else 2, 1, QtCore.Qt.AlignTop
+            self.appearance, 0, 0, 1 if mode != 2 else 2, 1, top
         )
         if mode == 3:
-            self.grid.addWidget(self.metrics_a, 0, 1, QtCore.Qt.AlignTop)
-            self.grid.addWidget(self.metrics_b, 0, 2, QtCore.Qt.AlignTop)
+            self.grid.addWidget(self.metrics_a, 0, 1, top)
+            self.grid.addWidget(self.metrics_b, 0, 2, top)
             for i, stretch in enumerate((10, 11, 11)):
                 self.grid.setColumnStretch(i, stretch)
         elif mode == 2:
-            self.grid.addWidget(self.metrics_a, 0, 1, QtCore.Qt.AlignTop)
-            self.grid.addWidget(self.metrics_b, 1, 1, QtCore.Qt.AlignTop)
-            self.grid.setColumnStretch(0, 10)
-            self.grid.setColumnStretch(1, 13)
+            self.grid.addWidget(self.metrics_a, 0, 1, top)
+            self.grid.addWidget(self.metrics_b, 1, 1, top)
+            self.grid.setColumnStretch(0, 13)
+            self.grid.setColumnStretch(1, 10)
+            self.grid.setRowStretch(1, 1)
         else:
-            self.grid.addWidget(self.metrics_a, 1, 0, QtCore.Qt.AlignTop)
-            self.grid.addWidget(self.metrics_b, 2, 0, QtCore.Qt.AlignTop)
+            self.grid.addWidget(self.metrics_a, 1, 0, top)
+            self.grid.addWidget(self.metrics_b, 2, 0, top)
             self.grid.setColumnStretch(0, 1)
 
     def _connect_controls(self):
@@ -634,13 +615,16 @@ class OverlayConfigPanel:
             return
         self._live_process = process
         self.live_button.setText(LIVE_PREVIEW_STOP)
-        self._show_status(
-            "Live preview running. It follows these settings as you change them."
-        )
+        self._show_status(LIVE_PREVIEW_RUNNING)
+
+    def _clear_live_preview_status(self) -> None:
+        if self.status_label.text() == LIVE_PREVIEW_RUNNING:
+            self._show_status("")
 
     def _stop_live_preview(self) -> None:
         process, self._live_process = self._live_process, None
         self.live_button.setText(LIVE_PREVIEW_START)
+        self._clear_live_preview_status()
         if process is None:
             return
         process.terminate()
@@ -652,11 +636,17 @@ class OverlayConfigPanel:
         # own stop, so the button never claims something is running that is not.
         self._live_process = None
         self.live_button.setText(LIVE_PREVIEW_START)
+        self._clear_live_preview_status()
 
-    def _on_live_preview_error(self, *_args) -> None:
+    def _on_live_preview_error(self, error=None, *_args) -> None:
         self._live_process = None
         self.live_button.setText(LIVE_PREVIEW_START)
-        self._show_status(MISSING_EXECUTABLE_MESSAGE)
+        # Stop terminates vkcube, which Qt reports as a crash; only a failed
+        # start means the program is missing.
+        if error == self.QtCore.QProcess.ProcessError.FailedToStart:
+            self._show_status(MISSING_EXECUTABLE_MESSAGE)
+        else:
+            self._clear_live_preview_status()
 
     def _update_setting(self, setter: Callable[..., OverlayConfig], value: Any) -> None:
         if self._syncing:
@@ -714,7 +704,10 @@ class OverlayConfigPanel:
             self.preview.set_config(self.config)
             return
         self.config = candidate
-        self._show_status("")
+        # A running live preview keeps saying so: it follows every save.
+        self._show_status(
+            LIVE_PREVIEW_RUNNING if self._live_process is not None else ""
+        )
         self._sync_widgets()
         self.refresh_preview()
 
@@ -762,11 +755,22 @@ class OverlayConfigPanel:
         if saved != self.config:
             self.config = saved
             self._sync_widgets()
-        values = read_overlay_state()
+        self._show_readings(self.telemetry())
+
+    def telemetry(self) -> dict[str, str]:
+        """The overlay telemetry the daemon (and a wrapped game) publish now;
+        empty when it is missing or stale."""
+        return read_overlay_state()
+
+    def _show_readings(self, telemetry: dict[str, str]) -> None:
+        values = _preview_values(telemetry)
+        if self.running_tier and not str(telemetry.get("profile_tier") or "").strip():
+            values["profile_tier"] = self.running_tier
+            telemetry = {**telemetry, "profile_tier": self.running_tier}
         self.preview.set_config(self.config)
-        self.preview.set_values(_preview_values(values))
+        self.preview.set_values(values)
         for key, value in self.item_value_labels.items():
-            value.setText(_sample_text(key, values))
+            value.setText(_sample_text(key, telemetry))
 
 
 def _preview_values(telemetry: dict[str, str]) -> dict[str, str]:

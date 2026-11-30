@@ -6,16 +6,6 @@ QMainWindow {{
     color: {theme.TEXT};
     font-size: 12px;
 }}
-QLabel#stageLabel {{
-    color: {theme.STAGE};
-    font-size: 22px;
-    font-weight: 700;
-}}
-QLabel#candidateLabel {{
-    color: {theme.CANDIDATE};
-    font-size: 13px;
-    font-weight: 400;
-}}
 QLabel#aboutTitle {{
     color: {theme.TEXT_PROGRESS};
     font-size: 20px;
@@ -30,10 +20,6 @@ QLabel#purposeText {{
     font-size: 12px;
     font-weight: 400;
     line-height: 1.25;
-}}
-QLabel#profilesAdaptiveNote {{
-    color: {theme.TEXT_MUTED};
-    font-size: 12px;
 }}
 QLabel#aboutSavings {{
     color: {theme.GOOD};
@@ -105,9 +91,6 @@ QLabel#libraryPaneTitle {{
     font-size: 14px;
     font-weight: 700;
 }}
-QLabel#libraryLabel {{
-    color: {theme.TEXT_MUTED};
-}}
 QLabel#gameTitle {{
     color: {theme.TEXT_PROGRESS};
     font-size: 21px;
@@ -165,6 +148,23 @@ QPushButton#gamePlayButton:pressed {{
     background: {theme.PRIMARY_BUTTON_PRESSED_BG};
     border-color: {theme.PRIMARY_BUTTON_PRESSED_BORDER};
 }}
+/* Play's shape, a secondary colour: it opens a view, it does not start
+   anything. Dashed and dimmed while the game has no telemetry yet. */
+QPushButton#gamePerfProfileButton {{
+    background: {theme.CONTROL_BG};
+    border-color: {theme.BORDER_STRONG};
+    color: {theme.TEXT_STRONG};
+    font-size: 14px;
+    font-weight: 700;
+}}
+QPushButton#gamePerfProfileButton:hover {{
+    border-color: {theme.PRIMARY_BUTTON_HOVER_BORDER};
+}}
+QPushButton#gamePerfProfileButton:disabled {{
+    background: transparent;
+    border-style: dashed;
+    color: {theme.TEXT_DISABLED};
+}}
 /* Running turns the same button into Stop, so it takes the danger colour
    rather than growing a second button beside it. */
 QPushButton#gamePlayButton[playState="running"] {{
@@ -191,9 +191,7 @@ QLabel#libraryStatus, QLabel#libraryPlaceholder {{
     font-size: 11px;
 }}
 /* --- boxed preference groups (GNOME-style rows) ------------------------- */
-/* Qt style sheets support neither letter-spacing nor text-transform, so the
-   overline look is set on the text itself in preference_group(). */
-QLabel#prefGroupHeading {{
+QLabel#cardHeading {{
     color: {theme.TEXT_MUTED};
     font-size: 11px;
     font-weight: 700;
@@ -260,66 +258,6 @@ QLabel#autoUvPresetSequence {{
 QFrame#autoUvTierProgress {{
     background: transparent;
     border: 0;
-}}
-QLabel#autoUvTierProgressTitle {{
-    color: {theme.TEXT_MUTED};
-    font-size: 11px;
-    font-weight: 700;
-    padding: 0 4px;
-}}
-QLabel#autoUvTierProgressStep {{
-    background: {theme.CONTROL_BG};
-    border: 1px solid {theme.BORDER_STRONG};
-    border-radius: 5px;
-    color: {theme.TEXT_MUTED};
-    font-size: 11px;
-    font-weight: 600;
-    padding: 5px 8px;
-    qproperty-alignment: AlignCenter;
-}}
-QLabel#autoUvTierProgressStep[profileTier="efficiency"] {{
-    border-color: {theme.TIER_CURVE_EFFICIENCY};
-}}
-QLabel#autoUvTierProgressStep[profileTier="balanced"] {{
-    border-color: {theme.TIER_CURVE_BALANCED};
-}}
-QLabel#autoUvTierProgressStep[profileTier="performance"] {{
-    border-color: {theme.TIER_CURVE_PERFORMANCE};
-}}
-QLabel#autoUvTierProgressStep[profileTier="efficiency"][progressState="active"] {{
-    background: {theme.TIER_CURVE_EFFICIENCY};
-    color: {theme.TEXT_ON_LIGHT};
-    border-width: 2px;
-}}
-QLabel#autoUvTierProgressStep[profileTier="balanced"][progressState="active"] {{
-    background: {theme.TIER_CURVE_BALANCED};
-    color: {theme.TEXT_ON_LIGHT};
-    border-width: 2px;
-}}
-QLabel#autoUvTierProgressStep[profileTier="performance"][progressState="active"] {{
-    background: {theme.TIER_CURVE_PERFORMANCE};
-    color: {theme.TEXT_ON_ERROR};
-    border-width: 2px;
-}}
-QLabel#autoUvTierProgressStep[profileTier="efficiency"][progressState="complete"] {{
-    background: {theme.ROW_GOOD_BG};
-    color: {theme.TIER_CURVE_EFFICIENCY};
-}}
-QLabel#autoUvTierProgressStep[profileTier="balanced"][progressState="complete"] {{
-    background: {theme.ROW_RUNNING_BG};
-    color: {theme.TIER_CURVE_BALANCED};
-}}
-QLabel#autoUvTierProgressStep[profileTier="performance"][progressState="complete"] {{
-    background: {theme.ROW_ERROR_BG};
-    color: {theme.ERROR_TEXT};
-}}
-QLabel#autoUvTierProgressStep[progressState="skipped"],
-QLabel#autoUvTierProgressStep[progressState="stopped"],
-QLabel#autoUvTierProgressStep[progressState="failed"],
-QLabel#autoUvTierProgressStep[progressState="not-run"] {{
-    background: {theme.SURFACE_BG};
-    color: {theme.TEXT_DISABLED};
-    border-color: {theme.BORDER};
 }}
 QGroupBox#advancedTuningGroup {{
     margin-top: 12px;
@@ -397,81 +335,6 @@ QPushButton#autoUvPresetButton[presetId="performance"][scanIncluded="true"] {{
 }}
 QPushButton#autoUvPresetButton[presetId="performance"][scanIncluded="true"]:hover {{
     border-color: #fff0f0;
-}}
-QPushButton#startAutoUvButton {{
-    background: {theme.AUTO_UV_BUTTON_BG};
-    border-color: {theme.AUTO_UV_BUTTON_BORDER};
-    color: {theme.AUTO_UV_BUTTON_TEXT};
-}}
-QPushButton#startAutoUvButton:hover {{
-    border-color: {theme.AUTO_UV_BUTTON_HOVER_BORDER};
-}}
-QPushButton#startAutoUvButton:pressed {{
-    background: {theme.AUTO_UV_BUTTON_PRESSED_BG};
-    border-color: {theme.AUTO_UV_BUTTON_PRESSED_BORDER};
-}}
-QPushButton#startAutoUvButton:disabled {{
-    background: {theme.CONTROL_BG};
-    border-color: {theme.BORDER_STRONG};
-    color: {theme.TEXT_DISABLED};
-}}
-QPushButton#stopButton {{
-    background: {theme.DANGER_BUTTON_BG};
-    border-color: {theme.DANGER_BUTTON_BORDER};
-    color: {theme.DANGER_BUTTON_TEXT};
-}}
-QPushButton#stopButton:hover {{
-    border-color: {theme.DANGER_BUTTON_HOVER_BORDER};
-}}
-QPushButton#stopButton:pressed {{
-    background: {theme.DANGER_BUTTON_PRESSED_BG};
-    border-color: {theme.DANGER_BUTTON_PRESSED_BORDER};
-}}
-/* A minor utility, not a primary action: muted like About, not the green
-   Setup-Auto-Undervolt call to action. */
-QPushButton#importAfterburnerButton {{
-    background: {theme.ABOUT_BUTTON_BG};
-    border-color: {theme.ABOUT_BUTTON_BORDER};
-    color: {theme.TEXT_MUTED};
-}}
-QPushButton#importAfterburnerButton:hover {{
-    border-color: #7f93ad;
-}}
-QPushButton#importAfterburnerButton:pressed {{
-    background: {theme.ABOUT_BUTTON_PRESSED_BG};
-    border-color: #9fb1c7;
-}}
-QPushButton#aboutButton {{
-    background: {theme.ABOUT_BUTTON_BG};
-    border-color: {theme.ABOUT_BUTTON_BORDER};
-    color: {theme.TEXT_PROGRESS};
-}}
-QPushButton#aboutButton:hover {{
-    border-color: #7f93ad;
-}}
-QPushButton#aboutButton:pressed {{
-    background: {theme.ABOUT_BUTTON_PRESSED_BG};
-    border-color: #9fb1c7;
-}}
-QPushButton#startAutoUvButton:disabled,
-QPushButton#stopButton:disabled,
-QPushButton#importAfterburnerButton:disabled {{
-    background: {theme.CONTROL_BG};
-    border-color: {theme.BORDER_STRONG};
-    color: {theme.TEXT_DISABLED};
-}}
-QToolButton#deleteProfilesButton {{
-    background: {theme.DANGER_BUTTON_PRESSED_BG};
-    border-color: {theme.DANGER_BUTTON_BORDER};
-    color: {theme.DANGER_BUTTON_TEXT};
-}}
-QToolButton#deleteProfilesButton:hover {{
-    background: #963030;
-    border-color: {theme.DANGER_BUTTON_HOVER_BORDER};
-}}
-QToolButton#deleteProfilesButton:pressed {{
-    background: #631b1b;
-    border-color: {theme.DANGER_BUTTON_PRESSED_BORDER};
 }}
 QToolButton#infoButton {{
     background: #252a31;
@@ -553,7 +416,6 @@ def curve_editor_legend_stylesheet(object_prefix: str) -> str:
 # Overlay settings use the same preference cards as Game Library.
 STYLESHEET += f'''
 QWidget#overlayConfigPanel, QWidget#overlayPage {{ background: {theme.WINDOW_BG}; }}
-QLabel#overlayPageTitle {{ color: {theme.TEXT_STRONG}; font-size: 23px; font-weight: 700; }}
 QLabel#overlayMuted {{ color: {theme.TEXT_MUTED}; font-size: 12px; }}
 QLabel#overlaySampleValue {{ color: {theme.TEXT_MUTED}; font-size: 12px; }}
 QLabel#overlayPreviewCaption {{ color: {theme.TEXT_MUTED}; font-size: 11px; }}
