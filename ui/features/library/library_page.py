@@ -33,19 +33,15 @@ from profiles.uv.profile_tiers import (
 )
 from runtime.support.adaptive_target_fps import adaptive_target_fps_from_env
 from ui.components.game_library_panel import GameLibraryPanel, game_key
-from ui.components.library_style import (
-    heading_into_card,
-    library_stylesheet,
-    normalize_group_headings,
-)
+from ui.components.library_style import library_stylesheet
 from ui.components.page_header import PAGE_MARGINS
 from ui.components.perf_profile_plot import PerfProfileSource
 from ui.design.style import COL, GAP, focus_visible
 from ui.features.tuning.gpu_selection import detected_gpu_choices
 
 DETAILS_MIN_WIDTH = 460
-#: Item data role for the painted wrapped marker on each row.
-WRAPPED_ROLE = int(C.Qt.ItemDataRole.UserRole) + 7
+#: Game displayed by the row, used by its delegate and filters.
+GAME_ROLE = int(C.Qt.ItemDataRole.UserRole) + 7
 #: Tracked states that are a game session of this library: the wrapper
 #: confirmed the game (running), or Stop was asked and has not landed yet.
 SESSION_STATES = ("running", "stopping")
@@ -96,13 +92,13 @@ class GameRowDelegate(W.QStyledItemDelegate):
 
     def paint(self, painter, option, index):
         super().paint(painter, option, index)
-        wrapped = index.data(WRAPPED_ROLE)
-        if wrapped is None:
+        game = index.data(GAME_ROLE)
+        if game is None:
             return
         painter.save()
         painter.setRenderHint(G.QPainter.RenderHint.Antialiasing)
         center = C.QPointF(option.rect.right() - 14, option.rect.center().y())
-        if wrapped:
+        if game.enabled:
             painter.setPen(C.Qt.PenStyle.NoPen)
             painter.setBrush(G.QColor(COL["accent"]))
         else:
@@ -110,19 +106,6 @@ class GameRowDelegate(W.QStyledItemDelegate):
             painter.setBrush(C.Qt.BrushStyle.NoBrush)
         painter.drawEllipse(center, 3, 3)
         painter.restore()
-
-
-def find_in_layout(layout, widget):
-    """(layout, index) of the item holding widget, searching nested layouts."""
-    for i in range(layout.count()):
-        item = layout.itemAt(i)
-        if item.widget() is widget:
-            return layout, i
-        if item.layout() is not None:
-            found = find_in_layout(item.layout(), widget)
-            if found:
-                return found
-    return None
 
 
 class LibraryPanel(GameLibraryPanel):
@@ -195,10 +178,7 @@ class LibraryPanel(GameLibraryPanel):
         self.filters_button.setAccessibleDescription("Show or hide the list filters")
         self.filters_button.clicked.connect(self.toggle_filters)
         self.sort_combo.setSizeAdjustPolicy(W.QComboBox.SizeAdjustPolicy.AdjustToContents)
-        found = find_in_layout(pane.layout(), self.sort_combo)
-        assert found, "Sort is laid out in the list pane"
-        actions, index = found
-        actions.insertWidget(index + 1, self.filters_button)
+        self.list_actions.insertWidget(self.list_actions.indexOf(self.sort_combo) + 1, self.filters_button)
         self.filters_panel = W.QFrame()
         self.filters_panel.setObjectName("libraryFilters")
         grid = W.QGridLayout(self.filters_panel)
@@ -301,10 +281,7 @@ class LibraryPanel(GameLibraryPanel):
         for i in range(self.game_list.count()):
             item = self.game_list.item(i)
             key = item.data(C.Qt.ItemDataRole.UserRole)
-            game = self._game_for_key(key)
-            if game is None:
-                item.setHidden(True)
-                continue
+            game = item.data(GAME_ROLE)
             show = (not launcher or game.launcher == launcher) and name in game.name.casefold()
             show = show and (not wrapped or game.enabled == (wrapped == "on"))
             show = show and (
@@ -333,20 +310,14 @@ class LibraryPanel(GameLibraryPanel):
         self._last_status = message
         super()._sync_status(message)
 
-    @staticmethod
-    def _row_label(game):
-        # The wrapped marker is painted by GameRowDelegate, not a glyph.
-        return game.name
+    def _list_item(self, game):
+        item = W.QListWidgetItem(game.name)
+        item.setForeground(G.QColor(COL["ink"] if game.enabled else COL["secondary"]))
+        item.setData(GAME_ROLE, game)
+        return item
 
     def _refresh_list(self):
         super()._refresh_list()
-        # The panel mutes unwrapped rows; in the token colours here.
-        for i in range(self.game_list.count()):
-            item = self.game_list.item(i)
-            game = self._game_for_key(item.data(C.Qt.ItemDataRole.UserRole))
-            if game is not None:
-                item.setForeground(G.QColor(COL["ink"] if game.enabled else COL["secondary"]))
-                item.setData(WRAPPED_ROLE, bool(game.enabled))
         self.select_filters()
 
     def _reload_games(self) -> None:
@@ -500,12 +471,6 @@ class LibraryPage(W.QWidget):
         )
         self.setStyleSheet(focus_visible(library_stylesheet()))
         layout.addWidget(self.panel.widget)
-        normalize_group_headings(self.panel.widget)
-        # Section headings sit inside their cards, as on every other page.
-        for card in self.panel.widget.findChildren(W.QFrame, "prefGroupCard"):
-            if card.parentWidget() is not None:
-                heading_into_card(card.parentWidget())
-        self.panel._restripe_groups()
         self.panel.fit_list_tools()
 
     def build_panel(self, **options) -> LibraryPanel:

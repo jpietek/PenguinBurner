@@ -1,13 +1,6 @@
-"""Shared look of the Game Library and In-Game Overlay pages.
-
-Base rules for both pages in the current theme, plus the two helpers that put
-a preference group's heading inside its card, as on every other page.
-"""
+"""Shared stylesheet for the Game Library and In-Game Overlay pages."""
 
 from __future__ import annotations
-
-from PySide6 import QtGui as G
-from PySide6 import QtWidgets as W
 
 from ui.design.style import COL, GAP, RAD, TYPE, control_icons
 
@@ -44,7 +37,7 @@ QLabel, QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox, QPushButton, QToolButton
 QListWidget#gameList {{ font-family: "{t.family}"; font-size: {t.body}px; }}
 /* The selected game is the detail's heading, under the page title. */
 QLabel#gameTitle {{ font-size: {t.section}px; font-weight: 700; color: {c.ink}; }}
-QLabel#libraryPaneTitle, QLabel#prefGroupHeading, QLabel#historyHeading, QLabel#cardHeading {{
+QLabel#libraryPaneTitle, QLabel#historyHeading, QLabel#cardHeading {{
     font-size: {t.section}px; font-weight: 600; color: {c.ink};
 }}
 QLabel#prefRowTitle {{ font-size: {t.body}px; color: {c.ink}; }}
@@ -129,40 +122,3 @@ QSpinBox::down-arrow {{ image: url({ICONS["chevron-down"]}); width: 8px; height:
 QSpinBox::up-arrow:disabled, QSpinBox::up-arrow:off {{ image: url({ICONS["chevron-up-quiet"]}); }}
 QSpinBox::down-arrow:disabled, QSpinBox::down-arrow:off {{ image: url({ICONS["chevron-down-quiet"]}); }}
 """
-
-
-def normalize_group_headings(widget):
-    """Restore normal casing and tracking to section-sized native headings."""
-    for label in widget.findChildren(W.QLabel, "prefGroupHeading"):
-        label.setText(str(label.property("headingText") or label.text()))
-        font = label.font()
-        font.setLetterSpacing(G.QFont.SpacingType.AbsoluteSpacing, 0)
-        label.setFont(font)
-
-
-def heading_into_card(group, title_name="cardHeading"):
-    """Move a preference group's heading (above its card) into the card's
-    first row: one heading style, 17 px/600 inside every card."""
-    outer = group.layout()
-    card = group.findChild(W.QFrame, "prefGroupCard")
-    if outer is None or card is None or outer.count() < 2:
-        return None
-    first = outer.itemAt(0)
-    if first is None or first.widget() is card:
-        return None
-    item = outer.takeAt(0)
-    head = W.QWidget()
-    head.setObjectName("cardHead")
-    row = W.QHBoxLayout(head)
-    row.setContentsMargins(16, 14, 16, 10)
-    row.setSpacing(8)
-    if item.widget() is not None:
-        row.addWidget(item.widget())
-        row.addStretch(1)
-    elif item.layout() is not None:
-        row.addLayout(item.layout())
-    for label in head.findChildren(W.QLabel, "prefGroupHeading"):
-        label.setObjectName(title_name)
-        label.setText(str(label.property("headingText") or label.text()))
-    card.layout().insertWidget(0, head)
-    return head

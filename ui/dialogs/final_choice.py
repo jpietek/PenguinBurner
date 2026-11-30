@@ -27,7 +27,6 @@ from profiles.uv.profile_presentation import (
 )
 
 from .. import theme
-from ..components.table_sizing import set_header_fit_column_widths
 from ..constants import (
     DEFAULT_FINAL_VERIFICATION_DURATION_S,
     MAX_FINAL_VERIFICATION_DURATION_S,
@@ -147,8 +146,6 @@ def select_final_candidate(
     else:
         window_title = "Choose Final verification candidate"
     dialog.setWindowTitle(window_title)
-    dialog.setMinimumWidth(900)
-    dialog.setMinimumHeight(360)
     layout = QtWidgets.QVBoxLayout(dialog)
 
     label_text = final_choice_intro_text(
@@ -251,6 +248,7 @@ def select_final_candidate(
     layout.addWidget(buttons)
     use_button.setDefault(True)
 
+    _fit_choice_dialog(dialog, table)
     if dialog.exec() != QtWidgets.QDialog.Accepted:
         return None, _seconds(duration_spin.value()), rejected_action["value"]
     selected_rows = table.selectionModel().selectedRows(0)
@@ -318,6 +316,40 @@ def final_choice_intro_text(
     )
 
 
+def _fit_choice_dialog(dialog, table):
+    """Fit the visible columns and as many candidate rows as the screen allows."""
+    dialog.ensurePolished()
+    header = table.horizontalHeader()
+    last = header.count() - 1
+    frame = 2 * table.frameWidth()
+    widths = sum(header.sectionSize(col) for col in range(last) if not header.isSectionHidden(col))
+    status_width = max(header.sectionSizeFromContents(last).width(), table.sizeHintForColumn(last))
+    margins = dialog.layout().contentsMargins()
+    content_width = widths + status_width + frame + margins.left() + margins.right()
+    width = max(1040, content_width + 24)
+    screen = dialog.screen()
+    available = screen.availableGeometry() if screen is not None else None
+    if available is not None:
+        width = min(width, int(available.width() * 0.95))
+
+    chrome = header.sizeHint().height() + frame + 2
+    if width < content_width:
+        chrome += table.horizontalScrollBar().sizeHint().height()
+    full = chrome + table.verticalHeader().length()
+    table.setFixedHeight(full)
+    height = (
+        dialog.heightForWidth(width) if dialog.hasHeightForWidth() else dialog.sizeHint().height()
+    )
+    table.setMinimumHeight(min(full, chrome + 6 * table.verticalHeader().defaultSectionSize()))
+    if available is not None:
+        height = min(height, int(available.height() * 0.9))
+    dialog.resize(width, height)
+    if available is not None:
+        bounds = dialog.frameGeometry()
+        bounds.moveCenter(available.center())
+        dialog.move(bounds.topLeft())
+
+
 def create_final_choice_table(
     *,
     QtCore,
@@ -340,25 +372,15 @@ def create_final_choice_table(
     header = table.horizontalHeader()
     header.setHighlightSections(False)
     header.setSectionsClickable(True)
-    set_header_fit_column_widths(
-        table,
-        {
-            0: 62,
-            1: 108,
-            2: 88,
-            3: 128,
-            4: 154,
-            5: 134,
-            6: 92,
-            7: 104,
-            8: 128,
-        },
-        QtCore=QtCore,
-        padding=34,
-    )
+    from ui.components.table_style import apply_table_spec
+
+    apply_table_spec(table)
+    table.setWordWrap(False)
+    table.verticalHeader().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Fixed)
+    header.setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+    header.setStretchLastSection(True)
     if not final_choice_shows_oc_column(auto_uv_mode):
         table.setColumnHidden(2, True)
-    header.setStretchLastSection(True)
 
     for row, candidate in enumerate(candidates):
         candidate_id = str(candidate.get("candidate_id", ""))

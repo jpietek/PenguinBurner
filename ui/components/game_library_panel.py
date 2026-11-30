@@ -490,9 +490,9 @@ class GameLibraryPanel:
         pane_title.setObjectName("libraryPaneTitle")
         inner.addWidget(pane_title)
 
-        actions_row = self.QtWidgets.QHBoxLayout()
-        actions_row.setSpacing(6)
-        actions_row.addWidget(self.QtWidgets.QLabel("Sort"))
+        self.list_actions = self.QtWidgets.QHBoxLayout()
+        self.list_actions.setSpacing(6)
+        self.list_actions.addWidget(self.QtWidgets.QLabel("Sort"))
         self.sort_combo = self.QtWidgets.QComboBox()
         self.sort_combo.setObjectName("librarySort")
         for label, key in _SORT_LABELS:
@@ -501,8 +501,8 @@ class GameLibraryPanel:
         self.sort_combo.currentIndexChanged.connect(
             lambda _index: self._on_sort_changed()
         )
-        actions_row.addWidget(self.sort_combo)
-        actions_row.addStretch(1)
+        self.list_actions.addWidget(self.sort_combo)
+        self.list_actions.addStretch(1)
         self.all_games_button = self.QtWidgets.QToolButton()
         self.all_games_button.setObjectName("libraryAllGamesButton")
         self.all_games_button.setText("All games")
@@ -525,8 +525,8 @@ class GameLibraryPanel:
             self._bulk_menu_entries.append((entry, action, sources))
         menu.aboutToShow.connect(self._sync_bulk_menu)
         self.all_games_button.setMenu(menu)
-        actions_row.addWidget(self.all_games_button)
-        inner.addLayout(actions_row)
+        self.list_actions.addWidget(self.all_games_button)
+        inner.addLayout(self.list_actions)
 
         self.game_list = self.QtWidgets.QListWidget()
         self.game_list.setObjectName("gameList")
@@ -1374,26 +1374,22 @@ class GameLibraryPanel:
         painter.end()
         return self.QtGui.QIcon(canvas)
 
-    @staticmethod
-    def _row_label(game: LibraryGame) -> str:
+    def _list_item(self, game: LibraryGame):
         mark = "●" if game.enabled else "○"
-        return f"{mark}  {game.name}"
+        item = self.QtWidgets.QListWidgetItem(f"{mark}  {game.name}")
+        item.setForeground(self.QtGui.QColor(theme.TEXT_STRONG if game.enabled else theme.TEXT_MUTED))
+        return item
 
     def _refresh_list(self) -> None:
         self._syncing = True
         try:
             self.game_list.clear()
             for game in self._games:
-                item = self.QtWidgets.QListWidgetItem(self._row_label(game))
+                item = self._list_item(game)
                 item.setData(self.QtCore.Qt.UserRole, game_key(game))
                 item.setSizeHint(self.QtCore.QSize(0, _ROW_HEIGHT))
                 item.setIcon(self._row_icon(game))
                 item.setToolTip(game_tooltip(game))
-                item.setForeground(
-                    self.QtGui.QColor(
-                        theme.TEXT_STRONG if game.enabled else theme.TEXT_MUTED
-                    )
-                )
                 self.game_list.addItem(item)
             placeholder = library_placeholder(
                 launcher_count=len(self._sources),

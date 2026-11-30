@@ -74,7 +74,6 @@ from ui.features.tuning.auto_uv_view import (
     LOG_LIMIT,
     AutoUvView,
     VisibleWhileEnabled,
-    fit_choice_dialog,
 )
 from ui.features.tuning.final_choice_controller import handle_final_choice_request
 from ui.features.tuning.gpu_selection import (
@@ -388,7 +387,6 @@ class AutoUvPage(AutoUvView):
     def choose_final_candidate(self, payload: dict) -> None:
         """The backend asks which candidate to verify; answer atomically."""
         self.engine.choice_open = True
-        C.QTimer.singleShot(0, fit_choice_dialog)
         try:
             result = handle_final_choice_request(
                 payload,

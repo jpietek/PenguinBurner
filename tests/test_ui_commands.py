@@ -678,7 +678,9 @@ def test_overlay_panel_has_no_adaptive_target_fps_control(tmp_path, qtbot) -> No
     qtbot.addWidget(panel.widget)
 
     # The adaptive target FPS moved to the Steam tab's per-game settings.
-    assert panel.widget.layout().contentsMargins().top() >= 16
+    panel.widget.show()
+    header = panel.widget.findChild(QtWidgets.QWidget, "pageHeader")
+    assert header.mapTo(panel.widget, QtCore.QPoint()).y() >= 16
     assert (
         panel.widget.findChild(QtWidgets.QDoubleSpinBox, "overlayTargetFpsSpin")
         is None

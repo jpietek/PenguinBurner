@@ -64,7 +64,7 @@ def test_shell_window_hosts_the_page_on_the_overlay_tab(qtbot, telemetry):
     assert header.accessibleName() == "In-Game Overlay"
     # Headings sit inside their cards, one style.
     for card in page.panel.widget.findChildren(W.QFrame, "prefGroupCard"):
-        heads = card.findChildren(W.QLabel, "overlayGroupTitle")
+        heads = card.findChildren(W.QLabel, "cardHeading")
         assert len(heads) == 1 and heads[0].text()[0].isupper()
     # The 1 s re-sync runs only while the tab is shown.
     window.show()

@@ -13,7 +13,7 @@ def open_memory_offset_editor_dialog(
     save_callback: Callable[[int], str | None],
 ) -> bool:
     dialog = QtWidgets.QDialog(parent)
-    dialog.setWindowTitle("Edit Memory Offset")
+    dialog.setWindowTitle("Edit memory offset")
     layout = QtWidgets.QVBoxLayout(dialog)
 
     form = QtWidgets.QFormLayout()
@@ -52,7 +52,7 @@ def open_memory_offset_editor_dialog(
     memory_layout.addWidget(memory_spin)
     memory_layout.addWidget(memory_clock_label)
     memory_layout.addStretch(1)
-    form.addRow("Memory Offset", memory_widget)
+    form.addRow("Memory offset", memory_widget)
 
     status_label = QtWidgets.QLabel()
     layout.addWidget(status_label)
@@ -60,6 +60,8 @@ def open_memory_offset_editor_dialog(
     button_row = QtWidgets.QHBoxLayout()
     button_row.addStretch(1)
     save_button = QtWidgets.QPushButton("Save")
+    save_button.setObjectName("nextAction")
+    save_button.setDefault(True)
     cancel_button = QtWidgets.QPushButton("Cancel")
     button_row.addWidget(save_button)
     button_row.addWidget(cancel_button)

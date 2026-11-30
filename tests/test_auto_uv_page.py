@@ -497,13 +497,13 @@ def test_the_live_candidate_takes_the_scanned_tier_colour(page_env, monkeypatch)
     assert page.plot._candidate_curve_pen().color().name() == COL["candidateCurve"].lower()
 
 
-def test_a_long_candidate_list_keeps_the_choice_dialog_on_screen(page_env, monkeypatch):
+@pytest.mark.parametrize("row_count", [2, 40])
+def test_candidate_list_fits_the_screen_and_scrolls_when_needed(page_env, row_count):
     from PySide6 import QtCore as C
     from PySide6 import QtGui as G
     from PySide6 import QtWidgets as W
 
     from ui.dialogs.final_choice import select_final_candidate
-    from ui.features.tuning.auto_uv_view import fit_choice_dialog
 
     candidates = [
         {
@@ -513,15 +513,14 @@ def test_a_long_candidate_list_keeps_the_choice_dialog_on_screen(page_env, monke
             "avg_fps": 58.0,
             "efficiency_fps_per_w": 0.21,
         }
-        for mv in range(800, 1200, 10)
+        for mv in range(800, 800 + 10 * row_count, 10)
     ]
     seen = {}
 
-    def exec_(dialog):
-        dialog.show()
-        monkeypatch.setattr(W.QApplication, "activeModalWidget", lambda: dialog)
-        fit_choice_dialog()
-        W.QApplication.processEvents()
+    def inspect_dialog():
+        dialog = W.QApplication.activeModalWidget()
+        # Close the real modal even if a geometry assertion fails.
+        C.QTimer.singleShot(0, dialog.reject)
         screen = dialog.screen().availableGeometry()
         table = dialog.findChild(W.QTableView)
         below = [
@@ -540,16 +539,15 @@ def test_a_long_candidate_list_keeps_the_choice_dialog_on_screen(page_env, monke
                 if w.mapTo(dialog, C.QPoint(0, w.height())).y() > dialog.height()
             ],
         )
-        return 0
 
-    monkeypatch.setattr(W.QDialog, "exec", exec_)
+    C.QTimer.singleShot(0, inspect_dialog)
     select_final_candidate(
         QtCore=C, QtGui=G, QtWidgets=W, parent=None,
         candidates=candidates, default_candidate_id="900mv-2685mhz",
         auto_uv_mode="efficiency",
     )
     assert seen["height"] <= seen["screen"] * 0.9 + 1
-    assert seen["scrolls"], "rows that do not fit scroll inside the table"
+    assert seen["scrolls"] == (row_count == 40)
     assert not seen["overlap"] and not seen["clipped"]
 
 

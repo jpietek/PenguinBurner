@@ -14,7 +14,6 @@ from ui.components.page_header import PAGE_MARGINS
 from ui.components.scan_plot import ScanPlot
 from ui.components.scan_progress import StatusDot, TierStrip
 from ui.components.scan_runs_table import MeasurementLanes, mixed, runs_table
-from ui.components.table_style import apply_table_spec
 from ui.design.style import COL, GAP, RAD, TYPE, WEIGHT, ChartLegend, focus_visible
 
 LOG_LIMIT = 6000
@@ -87,73 +86,6 @@ def scan_page_stylesheet():
 # page-tall empty table and one squeezed to its "No runs yet" line.
 IDLE_RUN_ROWS = 5
 IDLE_RUN_ROW_PX = 32
-
-
-def fit_choice_dialog():
-    """Give the final-choice dialog room for every column: content widths
-    with Status stretching last, no sideways scroll, no blank rows, and the
-    whole dialog on screen (the table scrolls when its rows do not fit)."""
-    dialog = W.QApplication.activeModalWidget()
-    if not isinstance(dialog, W.QDialog):
-        return
-    screen = dialog.screen() or W.QApplication.primaryScreen()
-    available = screen.availableGeometry() if screen is not None else None
-    width = dialog.width()
-    tables = []
-    for table in dialog.findChildren(W.QTableView):
-        apply_table_spec(table)
-        header = table.horizontalHeader()
-        last = header.count() - 1
-        for col in range(last):
-            header.setSectionResizeMode(col, W.QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(last, W.QHeaderView.ResizeMode.Stretch)
-        # One table density: 32 px rows, one line each.
-        table.setWordWrap(False)
-        table.verticalHeader().setSectionResizeMode(W.QHeaderView.ResizeMode.Fixed)
-        needed = (
-            sum(
-                header.sectionSize(col)
-                for col in range(last)
-                if not header.isSectionHidden(col)
-            )
-            + max(
-                header.sectionSizeFromContents(last).width(),
-                table.sizeHintForColumn(last),
-            )
-            + 2 * table.frameWidth()
-            + 24
-        )
-        dialog_layout = dialog.layout()
-        margins = dialog_layout.contentsMargins() if dialog_layout else None
-        width = max(
-            width, 1040, needed + (margins.left() + margins.right() if margins else 0)
-        )
-        full = (
-            header.height()
-            + table.verticalHeader().length()
-            + 2 * table.frameWidth()
-            + 2
-        )
-        row = table.verticalHeader().defaultSectionSize()
-        table.setMinimumHeight(min(full, header.height() + 6 * row))
-        table.setMaximumHeight(full)
-        table.setVerticalScrollBarPolicy(C.Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        tables.append((table, full))
-    dialog.setMinimumHeight(0)
-    if available is not None:
-        width = min(width, int(available.width() * 0.95))
-    # Everything but the tables, plus the tables' full height ...
-    height = dialog.sizeHint().height() + sum(
-        full - table.sizeHint().height() for table, full in tables
-    )
-    # ... capped to the screen: the table takes what is left and scrolls.
-    if available is not None:
-        height = min(height, int(available.height() * 0.9))
-    dialog.resize(width, height)
-    if available is not None:
-        frame = dialog.frameGeometry()
-        frame.moveCenter(available.center())
-        dialog.move(frame.topLeft())
 
 
 class AutoUvView(W.QWidget):

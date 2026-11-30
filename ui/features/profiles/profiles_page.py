@@ -40,7 +40,6 @@ from ui.components.page_header import PAGE_MARGINS, PageHeader
 from ui.components.profile_style import (
     apply_style,
     divider,
-    repolish,
     text_label,
     trash_icon,
 )
@@ -140,9 +139,6 @@ class ProfileDialogs:
     ) -> bool:
         from ui.components.memory_offset_editor import open_memory_offset_editor_dialog
 
-        # The real dialog runs its own exec(): polish it once it is up (one
-        # filled primary, sentence-case label).
-        C.QTimer.singleShot(0, _polish_memory_offset_dialog)
         return open_memory_offset_editor_dialog(
             QtWidgets=W,
             parent=parent,
@@ -220,21 +216,6 @@ class ProfileDialogs:
         buttons.accepted.connect(dialog.accept)
         layout.addWidget(buttons)
         dialog.exec()
-
-
-def _polish_memory_offset_dialog() -> None:
-    dialog = W.QApplication.activeModalWidget()
-    if not isinstance(dialog, W.QDialog) or dialog.windowTitle() != "Edit Memory Offset":
-        return
-    dialog.setWindowTitle("Edit memory offset")
-    for label in dialog.findChildren(W.QLabel):
-        if label.text() == "Memory Offset":
-            label.setText("Memory offset")
-    for button in dialog.findChildren(W.QPushButton):
-        if button.text() == "Save":
-            button.setObjectName("nextAction")
-            button.setDefault(True)
-            repolish(button)
 
 
 class CurveEditors:

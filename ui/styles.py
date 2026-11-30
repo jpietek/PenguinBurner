@@ -191,9 +191,7 @@ QLabel#libraryStatus, QLabel#libraryPlaceholder {{
     font-size: 11px;
 }}
 /* --- boxed preference groups (GNOME-style rows) ------------------------- */
-/* Qt style sheets support neither letter-spacing nor text-transform, so the
-   overline look is set on the text itself in preference_group(). */
-QLabel#prefGroupHeading {{
+QLabel#cardHeading {{
     color: {theme.TEXT_MUTED};
     font-size: 11px;
     font-weight: 700;

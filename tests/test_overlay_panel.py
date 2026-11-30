@@ -400,8 +400,8 @@ def test_full_labels_and_scale_use_the_shared_game_library_preference_cards(
 
     panel = panel_factory()
     headings = {
-        label.property("headingText")
-        for label in panel.widget.findChildren(QtWidgets.QLabel, "prefGroupHeading")
+        label.text()
+        for label in panel.widget.findChildren(QtWidgets.QLabel, "cardHeading")
     }
     assert headings == {"Appearance", "Behaviour"} | {
         title for title, _items in OVERLAY_ITEM_SECTIONS

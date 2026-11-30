@@ -673,11 +673,11 @@ def test_the_settings_groups_keep_their_order(qapp) -> None:
     panel = _panel(qapp, _steam_and_lutris())
 
     headings = [
-        widget.property("headingText")
+        widget.text()
         for widget in panel.details_scroll.widget().findChildren(
             panel.QtWidgets.QLabel
         )
-        if widget.objectName() == "prefGroupHeading"
+        if widget.objectName() == "cardHeading"
     ]
 
     assert headings == ["PenguinBurner", "Tuning", "In game", "Launch command"]
