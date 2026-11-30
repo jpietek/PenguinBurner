@@ -1,0 +1,4 @@
+- The new Qt window opens directly from `pburn` for Auto UV, Profiles, Game Library and In-Game Overlay.
+- Game Library’s Perf Profile opens a game’s recorded frametimes, FPS, 1% lows and hardware telemetry, including its last archived session.
+- Assign verified tiers in Profiles. Choose Adaptive and set the target FPS for each game in Game Library.
+- Game Library recognizes launcher icons from more desktop and Flatpak installations.

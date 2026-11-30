@@ -49,7 +49,7 @@ def test_native_packages_install_pyqtgraph_colorama_runtime_dependency() -> None
 
 
 def test_native_packages_install_pyyaml_runtime_dependency() -> None:
-    # PyYAML is imported during MainWindow construction (the Lutris library
+    # PyYAML is imported during the window's construction (the Lutris library
     # source), so a package missing it crashes the whole GUI at startup, not
     # just one tab.
     metadata = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
@@ -167,6 +167,9 @@ def test_flatpak_manifest_exposes_daemon_socket_host_files_and_spawn_portal() ->
 
     assert "--filesystem=/run/penguin-burnerd.sock" in manifest
     assert "--filesystem=host:ro" in manifest
+    # Game Perf Profile rings: host:ro does not cover /run or /var.
+    assert "--filesystem=/run/penguin-burner:ro" in manifest
+    assert "--filesystem=/var/lib/penguin-burner:ro" in manifest
     assert "--talk-name=org.freedesktop.Flatpak" in manifest
     # A fresh flatpak install must ship all three moving parts, so the build
     # gates them: the Rust daemon is compiled and installed to /app/libexec,
@@ -956,7 +959,6 @@ def test_package_installs_shared_subprocess_locale_helper() -> None:
         "integrations",
         "stability",
         "stability.q2rtx",
-        "ui.features.auto_uv",
     } <= packages
 
 

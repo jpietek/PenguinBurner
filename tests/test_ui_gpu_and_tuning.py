@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from cli import runtime_config_file
+from cli.runtime_config_file import runtime_gpu_index
 import pytest
 
 import ui.features.tuning.gpu_selection as gpu_selection
@@ -17,7 +19,6 @@ from ui.features.tuning.gpu_selection import (
     gpu_choices_with_fallback,
     gpu_choices_from_nvml_identities,
     persist_runtime_gpu_index,
-    runtime_gpu_index,
 )
 from ui.features.tuning.tuning import (
     AutoUvNvmlInfo,
@@ -173,14 +174,14 @@ def test_scan_dialog_cannot_start_without_a_detected_gpu(qapp, monkeypatch) -> N
 
 def test_runtime_gpu_index_reads_config_and_defaults(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(
-        gpu_selection, "load_raw_runtime_config", lambda _p: {"gpu": {"index": 3}}
+        runtime_config_file, "load_raw_runtime_config", lambda _p: {"gpu": {"index": 3}}
     )
     assert runtime_gpu_index(tmp_path / "c.toml") == 3
 
     def _boom(_p):
         raise RuntimeError("bad config")
 
-    monkeypatch.setattr(gpu_selection, "load_raw_runtime_config", _boom)
+    monkeypatch.setattr(runtime_config_file, "load_raw_runtime_config", _boom)
     assert runtime_gpu_index(tmp_path / "c.toml") == 0
 
 
@@ -349,7 +350,7 @@ def test_auto_uv_nvml_info_text_is_compact_and_tuning_relevant() -> None:
     assert "Supported memory clocks: 810, 5001, 10501 MHz" in text
     assert "Supported core range: 210-3015 MHz (3 steps)" in text
     assert "Power management: enabled" in text
-    assert "Fixed power-limit writes: supported" in text
+    assert "Power limit: adjustable" in text
     assert "RTX" not in text
     assert "PCI" not in text
     assert "thermal" not in text.lower()
@@ -383,29 +384,15 @@ def test_read_auto_uv_nvml_info_skips_setter_probe_without_power_limits(
     assert info.power_limit_max_w is None
 
 
-def test_read_auto_uv_nvml_info_grays_power_controls_from_setter_probe(
-    monkeypatch,
-) -> None:
-    # RTX 2050 mobile GPUs can expose readable limits under a desktop-like
-    # name. The setter probe, not identity strings, must disable the controls.
-    power = SimpleNamespace(
-        management_enabled=True,
-        current_w=43.0,
-        default_w=60.0,
-        minimum_w=35.0,
-        maximum_w=80.0,
-    )
-    telemetry = SimpleNamespace(power_draw_w=42.0, clocks=None)
+def _nvml_info_from_power(monkeypatch, power):
     snapshot = SimpleNamespace(
         capabilities=SimpleNamespace(
             power=power,
             supported_memory_clocks_mhz=(),
             supported_core_clocks_mhz=(),
         ),
-        telemetry=telemetry,
+        telemetry=SimpleNamespace(power_draw_w=42.0, clocks=None),
     )
-
-    probe_calls: list[bool] = []
 
     class FakeDaemonClient:
         def __init__(self, _gpu_index):
@@ -415,16 +402,41 @@ def test_read_auto_uv_nvml_info_grays_power_controls_from_setter_probe(
             return snapshot
 
         def power_limit_set_supported(self) -> bool:
-            probe_calls.append(True)
-            return False
+            raise AssertionError("opening the setup dialog must not write the limit")
 
     monkeypatch.setattr(tuning, "DaemonGpuClient", FakeDaemonClient)
+    return tuning.read_auto_uv_nvml_info(0)
 
-    info = tuning.read_auto_uv_nvml_info(0)
+
+@pytest.mark.parametrize(
+    ("management", "minimum_w", "maximum_w", "expected"),
+    [
+        (True, 35.0, 80.0, True),  # a real range: the control is offered
+        (True, 60.0, 60.0, False),  # fixed board power
+        (False, 35.0, 80.0, False),  # power management off
+        (True, None, None, None),  # constraints unreadable: control disabled
+        (None, 35.0, 80.0, None),
+    ],
+)
+def test_read_auto_uv_nvml_info_checks_power_limit_without_writing(
+    monkeypatch, management, minimum_w, maximum_w, expected
+) -> None:
+    # The dialog reads NVML's management mode and limit range only. The old
+    # support probe re-applied the current limit (a hardware write) every
+    # time the dialog opened; the scan now owns the first write and stops
+    # loudly when the driver rejects it.
+    power = SimpleNamespace(
+        management_enabled=management,
+        current_w=43.0,
+        default_w=60.0,
+        minimum_w=minimum_w,
+        maximum_w=maximum_w,
+    )
+
+    info = _nvml_info_from_power(monkeypatch, power)
 
     assert info.power_draw_w == 42.0
-    assert info.power_limit_set_supported is False
-    assert probe_calls == [True]
+    assert info.power_limit_set_supported is expected
 
 
 class _FakeController:
@@ -489,6 +501,7 @@ def test_voltage_floor_range_stays_automatic_without_curve(monkeypatch) -> None:
 
 
 def test_tuning_uses_shared_runtime_gpu_index() -> None:
-    # tuning now delegates to the single shared gpu_selection.runtime_gpu_index
-    # (behaviour itself is covered by test_runtime_gpu_index_reads_config_and_defaults).
-    assert tuning.runtime_gpu_index is gpu_selection.runtime_gpu_index
+    # One implementation, owned by the runtime config module (behaviour is
+    # covered by test_runtime_gpu_index_reads_config_and_defaults).
+    assert tuning.runtime_gpu_index is runtime_gpu_index
+    assert gpu_selection.runtime_gpu_index is runtime_gpu_index

@@ -1,10 +1,6 @@
 from __future__ import annotations
 
-from auto_uv.scan_mode.auto_uv_mode import (
-    AUTO_UV_MODE_PERFORMANCE,
-    normalize_auto_uv_mode,
-)
-from ui.features.auto_uv.final_choice_ranking import (
+from auto_uv.final_verification.final_choice_ranking import (
     FINAL_CHOICE_DEFAULT_SORT_COLUMN,
     FINAL_CHOICE_FPS_SORT_COLUMN,
     FINAL_CHOICE_FPSW_SORT_COLUMN,
@@ -19,12 +15,18 @@ from ui.features.auto_uv.final_choice_ranking import (
     numeric_sort_value,
     sort_candidates_for_final_choice,
 )
-
-from ..components.profile_list import (
-    _format_profile_metric_with_delta,
-    _paint_profile_delta_item,
-    _profile_base_metric,
+from auto_uv.scan_mode.auto_uv_mode import (
+    AUTO_UV_MODE_PERFORMANCE,
+    normalize_auto_uv_mode,
 )
+from profiles.uv.profile_presentation import (
+    format_number,
+    format_profile_metric_with_delta,
+    metric_delta_percent,
+    profile_base_metric,
+)
+
+from .. import theme
 from ..components.table_sizing import set_header_fit_column_widths
 from ..constants import (
     DEFAULT_FINAL_VERIFICATION_DURATION_S,
@@ -397,7 +399,7 @@ def create_final_choice_table(
                     item,
                     QtGui,
                     candidate.get("efficiency_fps_per_w"),
-                    _profile_base_metric(candidate, "efficiency_fps_per_w"),
+                    profile_base_metric(candidate, "efficiency_fps_per_w"),
                     label="FPS/W",
                 )
             if QtGui is not None and column == FINAL_CHOICE_FPS_SORT_COLUMN:
@@ -405,7 +407,7 @@ def create_final_choice_table(
                     item,
                     QtGui,
                     candidate.get("avg_fps"),
-                    _profile_base_metric(candidate, "avg_fps"),
+                    profile_base_metric(candidate, "avg_fps"),
                     label="FPS",
                 )
             if QtGui is not None and column == 6:
@@ -413,7 +415,7 @@ def create_final_choice_table(
                     item,
                     QtGui,
                     candidate.get("avg_power_w"),
-                    _profile_base_metric(candidate, "avg_power_w"),
+                    profile_base_metric(candidate, "avg_power_w"),
                     label="Power W",
                     lower_is_better=True,
                 )
@@ -435,9 +437,9 @@ def _candidate_metric_text(
     precision: int,
     lower_is_better: bool = False,
 ) -> str:
-    return _format_profile_metric_with_delta(
+    return format_profile_metric_with_delta(
         candidate.get(metric),
-        _profile_base_metric(candidate, metric),
+        profile_base_metric(candidate, metric),
         precision=precision,
         lower_is_better=lower_is_better,
     )
@@ -573,3 +575,63 @@ def _minutes(seconds: int) -> int:
 
 def _seconds(minutes: int) -> int:
     return max(60, int(minutes) * 60)
+
+
+# Candidate metric deltas against the stock baseline: green better, red worse.
+GOOD_DELTA_COLOR = theme.GOOD
+BAD_DELTA_COLOR = theme.ERROR
+
+
+def _profile_metric_delta_color(
+    current,
+    baseline,
+    *,
+    lower_is_better: bool = False,
+) -> str:
+    delta = metric_delta_percent(
+        current,
+        baseline,
+    )
+    if delta is None:
+        return ""
+    improved = delta < -0.005 if lower_is_better else delta > 0.005
+    regressed = delta > 0.005 if lower_is_better else delta < -0.005
+    if improved:
+        return GOOD_DELTA_COLOR
+    if regressed:
+        return BAD_DELTA_COLOR
+    return ""
+
+
+def _paint_profile_delta_item(
+    item,
+    QtGui,
+    current,
+    baseline,
+    *,
+    label: str,
+    lower_is_better: bool = False,
+) -> None:
+    color = _profile_metric_delta_color(
+        current,
+        baseline,
+        lower_is_better=lower_is_better,
+    )
+    delta = metric_delta_percent(
+        current,
+        baseline,
+    )
+    if delta is None:
+        return
+    if color:
+        item.setForeground(QtGui.QColor(color))
+    base_text = format_number(baseline, precision=2)
+    if lower_is_better:
+        comparison_text = "lower" if delta < 0.0 else "higher"
+        if label == "Power W" and delta < 0.0:
+            comparison_text = "saved"
+        item.setToolTip(
+            f"{label} {delta:+.2f}% {comparison_text} vs base {base_text}"
+        )
+    else:
+        item.setToolTip(f"{label} {delta:+.2f}% vs base {base_text}")
