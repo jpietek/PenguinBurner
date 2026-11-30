@@ -22,6 +22,9 @@ def test_densify_keeps_enough_frames_per_column_for_a_real_p99() -> None:
     frametimes = tuple(16.7 if i % 500 else 120.0 for i in range(18_000))
     xs, _medians, p99s, maxes = densify_frametimes(frametimes)
     assert len(xs) == 90
+    # A longer recording is capped at 300 columns.
+    long_xs, *_ = densify_frametimes((1000 / 144,) * (30 * 60 * 144))
+    assert len(long_xs) == 300 and long_xs[-1] == 0.0
     assert max(p99s) == 16.7
     assert max(maxes) == 120.0
     assert len(densify_frametimes((10.0,) * 50)[0]) == 1
@@ -42,4 +45,5 @@ def test_live_tail_returns_the_last_ten_seconds() -> None:
     assert len(values) in (1000, 1001)  # ~10 s at 10 ms/frame
     assert xs[-1] == -0.01
     assert min(xs) >= -10.05
+    assert live_tail((250.0,), 100.0) == ((-0.25,), (250.0,))
     assert live_tail(()) == ((), ())

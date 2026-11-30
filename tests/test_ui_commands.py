@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -43,9 +44,6 @@ from ui.dialogs.final_choice import (
     FINAL_CHOICE_FPSW_SORT_COLUMN,
 )
 from ui.dialogs.final_choice import (
-    best_final_choice_candidate_id as _best_final_choice_candidate_id,
-)
-from ui.dialogs.final_choice import (
     create_final_choice_table as _create_final_choice_table,
 )
 from ui.dialogs.final_choice import (
@@ -53,12 +51,6 @@ from ui.dialogs.final_choice import (
 )
 from ui.dialogs.final_choice import (
     final_choice_shows_oc_column as _final_choice_shows_oc_column,
-)
-from ui.dialogs.final_choice import (
-    final_choice_sort_column_for_mode as _final_choice_sort_column_for_mode,
-)
-from ui.dialogs.final_choice import (
-    sort_candidates_for_final_choice as _sort_candidates_for_final_choice,
 )
 from ui.features.tuning.tuning import (
     AUTO_UV_PRESET_ADAPTIVE,
@@ -83,19 +75,14 @@ from ui.features.tuning.tuning import (
 from ui.features.tuning.tuning import (
     auto_uv_target_default as _auto_uv_target_default,
 )
-from ui.main import parse_gui_args as _parse_gui_args
 from ui.styles import STYLESHEET
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 def test_auto_uv_short_verification_defaults_to_10_seconds() -> None:
     assert AUTO_UV_DEFAULTS.probe_duration_s == 10
     assert _short_probe_base_duration_s() == 10
-
-
-def test_gui_new_ui_argument_is_hidden_from_qt_args() -> None:
-    qt_args = _parse_gui_args(["penguin-burner-ui", "--new-ui", "--style", "Fusion"])
-
-    assert qt_args == ["penguin-burner-ui", "--style", "Fusion"]
 
 
 def test_probe_failure_labels_distinguish_recoverable_and_fatal_reasons() -> None:
@@ -186,72 +173,6 @@ def test_probe_failure_severity_controls_table_row_state() -> None:
     )
 
 
-
-
-
-
-def test_final_choice_performance_mode_sorts_by_fps() -> None:
-    candidates = [
-        {
-            "candidate_id": "efficient",
-            "candidate_voltage_mv": 900,
-            "lock_clock_mhz": 2700,
-            "avg_fps": 150.0,
-            "efficiency_fps_per_w": 0.75,
-        },
-        {
-            "candidate_id": "fast",
-            "candidate_voltage_mv": 930,
-            "lock_clock_mhz": 2760,
-            "avg_fps": 160.0,
-            "efficiency_fps_per_w": 0.65,
-        },
-    ]
-
-    sorted_candidates = _sort_candidates_for_final_choice(candidates, "performance")
-
-    assert [candidate["candidate_id"] for candidate in sorted_candidates] == [
-        "fast",
-        "efficient",
-    ]
-    assert _best_final_choice_candidate_id(sorted_candidates, "performance") == ("fast")
-    assert _final_choice_sort_column_for_mode("performance") == (
-        FINAL_CHOICE_FPS_SORT_COLUMN
-    )
-
-
-def test_final_choice_efficiency_mode_sorts_by_fps_per_w() -> None:
-    candidates = [
-        {
-            "candidate_id": "fast",
-            "candidate_voltage_mv": 930,
-            "lock_clock_mhz": 2760,
-            "avg_fps": 160.0,
-            "efficiency_fps_per_w": 0.65,
-        },
-        {
-            "candidate_id": "efficient",
-            "candidate_voltage_mv": 900,
-            "lock_clock_mhz": 2700,
-            "avg_fps": 150.0,
-            "efficiency_fps_per_w": 0.75,
-        },
-    ]
-
-    sorted_candidates = _sort_candidates_for_final_choice(candidates, "efficiency")
-
-    assert [candidate["candidate_id"] for candidate in sorted_candidates] == [
-        "efficient",
-        "fast",
-    ]
-    assert _best_final_choice_candidate_id(sorted_candidates, "efficiency") == (
-        "efficient"
-    )
-    assert _final_choice_sort_column_for_mode("efficiency") == (
-        FINAL_CHOICE_FPSW_SORT_COLUMN
-    )
-
-
 def test_final_choice_user_stop_intro_mentions_previous_stable_metric() -> None:
     efficiency_text = _final_choice_intro_text(
         "efficiency",
@@ -301,15 +222,9 @@ def test_final_choice_failed_final_verify_intro_mentions_safer_candidate() -> No
     assert "highest FPS" in text
 
 
-def test_final_choice_table_default_sort_and_header_toggles() -> None:
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
+def test_final_choice_table_default_sort_and_header_toggles(qapp) -> None:
     from PySide6 import QtCore, QtWidgets
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
     candidates = [
         {
             "candidate_id": "efficient",
@@ -364,15 +279,9 @@ def test_final_choice_table_default_sort_and_header_toggles() -> None:
     assert row_ids() == ["fast", "efficient"]
 
 
-def test_previous_crash_table_preserves_failed_run_order() -> None:
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
+def test_previous_crash_table_preserves_failed_run_order(qapp) -> None:
     from PySide6 import QtCore, QtWidgets
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
     candidates = [
         {
             "candidate_id": "875mv-2897mhz",
@@ -413,15 +322,9 @@ def test_previous_crash_table_preserves_failed_run_order() -> None:
     assert table.horizontalHeader().isSortIndicatorShown() is False
 
 
-def test_failed_final_verify_table_uses_normal_mode_sorting() -> None:
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
+def test_failed_final_verify_table_uses_normal_mode_sorting(qapp) -> None:
     from PySide6 import QtCore, QtWidgets
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
     candidates = [
         {
             "candidate_id": "885mv-2895mhz",
@@ -463,15 +366,9 @@ def test_failed_final_verify_table_uses_normal_mode_sorting() -> None:
     assert table.item(0, 8).text().startswith("Next safer pick")
 
 
-def test_final_choice_oc_column_only_visible_for_performance() -> None:
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
+def test_final_choice_oc_column_only_visible_for_performance(qapp) -> None:
     from PySide6 import QtCore, QtWidgets
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
     candidates = [
         {
             "candidate_id": "resume",
@@ -508,15 +405,9 @@ def test_final_choice_oc_column_only_visible_for_performance() -> None:
     assert efficiency_table.isColumnHidden(2) is True
 
 
-def test_final_choice_table_uses_profile_delta_rendering_for_fps_columns() -> None:
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
+def test_final_choice_table_uses_profile_delta_rendering_for_fps_columns(qapp) -> None:
     from PySide6 import QtCore, QtGui, QtWidgets
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
     candidates = [
         {
             "candidate_id": "efficient",
@@ -636,10 +527,6 @@ def test_auto_uv_target_default_uses_gpu_table_target() -> None:
     assert target.clock_mhz == 2645
 
 
-
-
-
-
 def test_final_progress_label_uses_capitalized_user_text() -> None:
     assert _progress_label({"stage": "final-verification"}) == "Final verification"
 
@@ -654,19 +541,8 @@ def test_progress_time_uses_human_duration_text() -> None:
     assert _scan_controls_clamped_elapsed_s(9, 7) == 7.0
 
 
-
-
-
-
 def test_overlay_panel_has_no_adaptive_target_fps_control(tmp_path, qtbot) -> None:
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
     from PySide6 import QtCore, QtWidgets
-
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
 
     from ui.components.overlay_config import OverlayConfigPanel
 
@@ -688,14 +564,7 @@ def test_overlay_panel_has_no_adaptive_target_fps_control(tmp_path, qtbot) -> No
 
 
 def test_overlay_panel_saves_manual_scale(tmp_path, qtbot) -> None:
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
     from PySide6 import QtCore, QtWidgets
-
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
 
     from overlay.config import (
         load_overlay_config,
@@ -730,14 +599,7 @@ def test_overlay_panel_saves_manual_scale(tmp_path, qtbot) -> None:
 
 
 def test_overlay_panel_has_no_steam_launch_controls(tmp_path, qtbot) -> None:
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
     from PySide6 import QtCore, QtWidgets
-
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
 
     from ui.components.overlay_config import OverlayConfigPanel
 
@@ -751,26 +613,6 @@ def test_overlay_panel_has_no_steam_launch_controls(tmp_path, qtbot) -> None:
     assert panel.widget.findChild(QtWidgets.QLabel, "overlaySteamLaunchHint") is None
     assert panel.widget.findChild(QtWidgets.QLineEdit, "overlaySteamLaunchLine") is None
     assert panel.widget.findChild(QtWidgets.QPushButton, "overlayCopyLaunchButton") is None
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def test_stopping_rows_remain_active_until_stop_is_finalized() -> None:
@@ -793,8 +635,6 @@ def test_app_stylesheet_keeps_custom_scrollbars_inside_overlay() -> None:
         for selector in scrollbar_selectors
     )
     assert "QWidget" not in first_selector
-
-
 
 
 def test_application_version_is_available_for_about_dialog() -> None:
@@ -909,17 +749,11 @@ def test_scan_tuning_power_limit_controls_require_daemon_setter_probe():
     assert values is None
 
 
-def test_scan_tuning_preset_hover_always_shows_its_tooltip(monkeypatch) -> None:
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
+def test_scan_tuning_preset_hover_always_shows_its_tooltip(qapp, monkeypatch) -> None:
     from PySide6 import QtCore, QtWidgets
 
     from ui.dialogs import scan_tuning
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
     parent = QtWidgets.QDialog()
     efficiency = QtWidgets.QPushButton("Efficiency", parent)
     balanced = QtWidgets.QPushButton("Balanced", parent)
@@ -960,18 +794,12 @@ def test_scan_tuning_preset_hover_always_shows_its_tooltip(monkeypatch) -> None:
 
 
 def test_scan_tuning_unsupported_power_limit_only_omits_power_option(
-    monkeypatch,
+    qapp, monkeypatch,
 ) -> None:
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
     from PySide6 import QtCore, QtGui, QtWidgets
 
     from ui.dialogs import scan_tuning
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
     monkeypatch.setattr(
         scan_tuning,
         "auto_uv_power_limit_default",
@@ -1074,17 +902,11 @@ def test_scan_tuning_unsupported_power_limit_only_omits_power_option(
     assert "auto_uv_min_voltage_mv" not in options
 
 
-def test_scan_tuning_dialog_keeps_geometry_stable_between_presets(monkeypatch) -> None:
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
+def test_scan_tuning_dialog_keeps_geometry_stable_between_presets(qapp, monkeypatch) -> None:
     from PySide6 import QtCore, QtGui, QtWidgets
 
     from ui.dialogs import scan_tuning
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
     dialogs = []
     monkeypatch.setattr(
         scan_tuning,
@@ -1299,51 +1121,32 @@ def test_scan_tuning_dialog_keeps_geometry_stable_between_presets(monkeypatch) -
     assert stack.currentIndex() == 1
 
 
-def test_scan_tuning_enter_in_numeric_field_only_commits_value(monkeypatch) -> None:
-    import os
+def _set_5080_power_range(monkeypatch, minimum, maximum):
+    from ui.dialogs import scan_tuning
+    from ui.features.tuning.gpu_selection import GpuChoice
+    from ui.features.tuning.tuning import AutoUvNvmlInfo
 
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
+    gpu = GpuChoice(0, "NVIDIA GeForce RTX 5080")
+    info = AutoUvNvmlInfo(
+        power_draw_w=42, power_management_enabled=True, power_limit_set_supported=True,
+        power_limit_w=360, power_limit_default_w=360,
+        power_limit_min_w=minimum, power_limit_max_w=maximum,
+        graphics_clock_mhz=2100, memory_clock_mhz=10501,
+    )
+    monkeypatch.setattr(scan_tuning, "gpu_choices_with_fallback", lambda selected_index=None: ([gpu], 0))
+    monkeypatch.setattr(scan_tuning, "read_auto_uv_nvml_info", lambda selected, gpu_client=None: info)
+
+
+def test_scan_tuning_enter_in_numeric_field_only_commits_value(qapp, monkeypatch) -> None:
     from PySide6 import QtCore, QtGui, QtTest, QtWidgets
 
     from ui.dialogs import scan_tuning
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    monkeypatch.setattr(
-        scan_tuning,
-        "gpu_choices_with_fallback",
-        lambda selected_index=None: (
-            [
-                SimpleNamespace(
-                    index=0,
-                    name="NVIDIA GeForce RTX 5080",
-                    label="GPU 0 - NVIDIA GeForce RTX 5080",
-                )
-            ],
-            0,
-        ),
-    )
-    monkeypatch.setattr(
-        scan_tuning,
-        "read_auto_uv_nvml_info",
-        lambda selected, gpu_client=None: SimpleNamespace(
-            power_draw_w=42.0,
-            power_management_enabled=True,
-            power_limit_set_supported=True,
-            power_limit_w=360.0,
-            power_limit_default_w=360.0,
-            power_limit_min_w=330.0,
-            power_limit_max_w=390.0,
-            graphics_clock_mhz=2100,
-            memory_clock_mhz=10501,
-            supported_memory_clocks_mhz=(),
-            supported_graphics_clock_steps_mhz=(),
-        ),
-    )
+    _set_5080_power_range(monkeypatch, 330, 390)
 
     def reject_after_enter_on_memory_offset(dialog):
         dialog.show()
-        app.processEvents()
+        qapp.processEvents()
         accepted = []
         dialog.accepted.connect(lambda: accepted.append(True))
         buttons = {
@@ -1369,10 +1172,10 @@ def test_scan_tuning_enter_in_numeric_field_only_commits_value(monkeypatch) -> N
         editor = memory_spin.lineEdit()
         editor.setFocus()
         editor.selectAll()
-        app.processEvents()
+        qapp.processEvents()
         QtTest.QTest.keyClicks(editor, "1000")
         QtTest.QTest.keyClick(editor, QtCore.Qt.Key.Key_Return)
-        app.processEvents()
+        qapp.processEvents()
 
         assert memory_spin.value() == 1000
         assert buttons[AUTO_UV_PRESET_PERFORMANCE].isChecked()
@@ -1394,17 +1197,11 @@ def test_scan_tuning_enter_in_numeric_field_only_commits_value(monkeypatch) -> N
     )
 
 
-def test_scan_tuning_dialog_returns_power_limit_from_slider(monkeypatch) -> None:
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
+def test_scan_tuning_dialog_returns_power_limit_from_slider(qapp, monkeypatch) -> None:
     from PySide6 import QtCore, QtGui, QtWidgets
 
     from ui.dialogs import scan_tuning
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
     monkeypatch.setattr(
         scan_tuning,
         "auto_uv_power_limit_default",
@@ -1416,37 +1213,7 @@ def test_scan_tuning_dialog_returns_power_limit_from_slider(monkeypatch) -> None
             )
         ),
     )
-    monkeypatch.setattr(
-        scan_tuning,
-        "gpu_choices_with_fallback",
-        lambda selected_index=None: (
-            [
-                SimpleNamespace(
-                    index=0,
-                    name="NVIDIA GeForce RTX 5080",
-                    label="GPU 0 - NVIDIA GeForce RTX 5080",
-                )
-            ],
-            0,
-        ),
-    )
-    monkeypatch.setattr(
-        scan_tuning,
-        "read_auto_uv_nvml_info",
-        lambda selected, gpu_client=None: SimpleNamespace(
-            power_draw_w=42.0,
-            power_management_enabled=True,
-            power_limit_set_supported=True,
-            power_limit_w=360.0,
-            power_limit_default_w=360.0,
-            power_limit_min_w=330.0,
-            power_limit_max_w=390.0,
-            graphics_clock_mhz=2100,
-            memory_clock_mhz=10501,
-            supported_memory_clocks_mhz=(),
-            supported_graphics_clock_steps_mhz=(),
-        ),
-    )
+    _set_5080_power_range(monkeypatch, 330, 390)
 
     monkeypatch.setattr(
         scan_tuning, "auto_uv_voltage_floor_range_mv", lambda **_: (800, 1100)
@@ -1499,18 +1266,12 @@ def test_scan_tuning_dialog_returns_power_limit_from_slider(monkeypatch) -> None
 
 
 def test_scan_tuning_memory_offset_is_mhz_with_mt_s_shown_and_doubled(
-    monkeypatch,
+    qapp, monkeypatch,
 ) -> None:
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
     from PySide6 import QtCore, QtGui, QtWidgets
 
     from ui.dialogs import scan_tuning
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
     monkeypatch.setattr(
         scan_tuning,
         "auto_uv_power_limit_default",
@@ -1518,37 +1279,7 @@ def test_scan_tuning_memory_offset_is_mhz_with_mt_s_shown_and_doubled(
             SimpleNamespace(watts=None, pct=None, preset_matched=False)
         ),
     )
-    monkeypatch.setattr(
-        scan_tuning,
-        "gpu_choices_with_fallback",
-        lambda selected_index=None: (
-            [
-                SimpleNamespace(
-                    index=0,
-                    name="NVIDIA GeForce RTX 5080",
-                    label="GPU 0 - NVIDIA GeForce RTX 5080",
-                )
-            ],
-            0,
-        ),
-    )
-    monkeypatch.setattr(
-        scan_tuning,
-        "read_auto_uv_nvml_info",
-        lambda selected, gpu_client=None: SimpleNamespace(
-            power_draw_w=42.0,
-            power_management_enabled=True,
-            power_limit_set_supported=True,
-            power_limit_w=360.0,
-            power_limit_default_w=360.0,
-            power_limit_min_w=None,
-            power_limit_max_w=None,
-            graphics_clock_mhz=2100,
-            memory_clock_mhz=10501,
-            supported_memory_clocks_mhz=(),
-            supported_graphics_clock_steps_mhz=(),
-        ),
-    )
+    _set_5080_power_range(monkeypatch, None, None)
     # Driver NVML offset range is MT/s; the box works in MHz (half of it).
     monkeypatch.setattr(
         scan_tuning, "memory_offset_mhz_range", lambda **_kwargs: (0, 4000)
@@ -1608,8 +1339,6 @@ def test_top_status_text_does_not_truncate_live_temperature() -> None:
     assert rendered == (
         "Testing · 990 mV @ 2640 MHz · 0:15 · Q2RTX · 294 W · 2580 MHz · 60 °C · fan 33%"
     )
-
-
 
 
 def test_column_width_includes_header_text_width() -> None:
@@ -1708,15 +1437,11 @@ def test_curve_plot_nearest_point_uses_view_scaled_distance() -> None:
 @pytest.mark.parametrize("gpu_name,hardware_ranges", [
     ("NVIDIA GeForce RTX 5080", True), ("Unknown GPU", True), ("Unknown GPU", False),
 ])
-def test_tier_target_controls_validate_ranges_and_auto(monkeypatch, gpu_name, hardware_ranges):
-    import os
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
+def test_tier_target_controls_validate_ranges_and_auto(qapp, monkeypatch, gpu_name, hardware_ranges):
     from PySide6 import QtCore, QtGui, QtWidgets
 
     import ui.dialogs.scan_tuning as tuning
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     monkeypatch.setattr(tuning, "DaemonGpuClient", lambda index: SimpleNamespace(
         capabilities=lambda: SimpleNamespace(identity=SimpleNamespace(name=gpu_name))))
     monkeypatch.setattr(tuning, "gpu_choices_with_fallback", lambda **_: (
@@ -1736,7 +1461,7 @@ def test_tier_target_controls_validate_ranges_and_auto(monkeypatch, gpu_name, ha
                 "performance": (2800, 3098, 925)}
     def accept(dialog):
         dialog.show()
-        app.processEvents()
+        qapp.processEvents()
         assert dialog.findChild(QtWidgets.QDoubleSpinBox, "maxClockDropSpin") is None
         for tier, (low, high, voltage) in expected.items():
             clock = dialog.findChild(QtWidgets.QSpinBox, f"{tier}ClockSpin")

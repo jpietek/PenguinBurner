@@ -11,7 +11,6 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import json
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -21,7 +20,6 @@ from PySide6.QtTest import QTest
 
 import runtime.profile_status as status_mod
 import ui.features.profiles.runtime_profiles_source as source_mod
-from cli import runtime_config_file
 from profiles.uv.profile_rules import (
     CHOOSE_TARGET_TO_APPLY,
     LEGACY_VERIFY_BEFORE_APPLY,
@@ -36,12 +34,11 @@ from profiles.uv.profile_rules import (
     verify_refusal,
 )
 from profiles.uv.profile_store import STOCK_PROFILE_SELECTOR
-from ui.design.tokens import AppearanceSettings
 from ui.features.profiles import profile_model as model
 from ui.features.profiles.command_runner import ProfileCommandRunner, failure_message
 from ui.features.profiles.profile_model import CommandResult
 from ui.features.profiles.profiles_page import ProfileDialogs, ProfilesPage
-from ui.features.profiles.profiles_shell import ProfilesTab, profiles_status_sources
+from ui.features.profiles.profiles_shell import profiles_status_sources
 from ui.features.tuning.gpu_selection import GpuChoice
 
 GPU_A = "GPU-aaaa"
@@ -530,56 +527,6 @@ def test_profiles_status_routes_busy_and_idle_lines():
         "profilesBusy": None,
         "profiles": {"running": "y"},
     }
-
-
-def test_shell_window_hosts_the_profiles_tab(
-    isolated_theme, offline_profiles, tmp_path, monkeypatch, dispose_window
-):
-    import ui.design.style as design
-    import ui.shell_window as shell
-
-    config = tmp_path / "config.toml"
-    config.write_text("")
-    monkeypatch.setattr(runtime_config_file, "default_config_path", lambda: config)
-    design.install_theme(isolated_theme, AppearanceSettings())
-    window = shell.ShellWindow()
-    assert isinstance(window.pages[1], ProfilesPage)
-    assert window.profiles_tab.page is window.pages[1]
-    # Refresh after a root-service update re-reads the source.
-    reads = []
-    monkeypatch.setattr(offline_profiles, "read_auto_uv_profile_summaries", lambda: reads.append(1) or [])
-    window.refresh_pages()
-    assert reads == [1]
-    assert tomllib.loads(config.read_text() or "") == {}
-    dispose_window(window)
-
-
-def test_import_runs_the_chooser_on_the_profiles_tab(isolated_theme, offline_profiles):
-    class Window(C.QObject):
-        gpu_index = None
-
-        def __init__(self):
-            super().__init__()
-            from PySide6 import QtWidgets as W
-
-            self.tabs = W.QTabBar()
-            for name in ("a", "b", "c"):
-                self.tabs.addTab(name)
-            self.statuses = []
-
-        def set_global_status(self, status, source):
-            self.statuses.append((source, status))
-
-        def set_header_progress(self, *args):
-            pass
-
-    window = Window()
-    tab = ProfilesTab(window, source=source_mod.RuntimeProfilesSource(poll_ms=0))
-    chosen = []
-    tab.page.dialogs.afterburner_entry = lambda parent: chosen.append(parent) or None
-    tab.import_afterburner()
-    assert chosen == [tab.page] and window.tabs.currentIndex() == 1
-    assert ("profiles", tab.page.status()) in window.statuses
 
 
 # ---------------------------------------------------------------- shared rules

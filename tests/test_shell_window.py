@@ -89,7 +89,6 @@ def test_every_tab_has_its_page(window):
         "Game Library",
         "In-Game Overlay",
     ]
-    assert isinstance(window.pages[0], AutoUvPage)
     for index, page in enumerate(window.pages):
         window.tabs.setCurrentIndex(index)
         assert window.stack.currentWidget() is page
@@ -100,7 +99,7 @@ def test_every_tab_has_its_page(window):
         elif index == shell.OVERLAY_PAGE:
             assert isinstance(page, OverlayPage)
         elif index == 1:
-            assert isinstance(page, ProfilesPage)
+            assert isinstance(page, ProfilesPage) and page is window.profiles_tab.page
         else:
             assert isinstance(page, AutoUvPage)
 
@@ -247,11 +246,14 @@ def test_library_reports_to_the_window_status(window):
     assert window.status_sources["library"] is None
 
 
-def test_refresh_pages_reloads_the_library(window, monkeypatch):
-    refreshed = []
+def test_refresh_pages_reloads_profiles_and_library(window, config, offline_profiles, monkeypatch):
+    before = config.read_bytes()
+    reads, refreshed = [], []
+    monkeypatch.setattr(offline_profiles, "read_auto_uv_profile_summaries", lambda: reads.append(1) or [])
     monkeypatch.setattr(window.library_tab, "refresh", lambda: refreshed.append(True))
     window.refresh_pages()
-    assert refreshed == [True]
+    assert reads == [1] and refreshed == [True]
+    assert config.read_bytes() == before
 
 
 def test_appearance_waits_for_a_running_action(window, config):
@@ -369,13 +371,13 @@ def test_one_import_afterburner_action_lands_on_profiles(window, monkeypatch):
         if isinstance(layout.itemAt(i).widget(), W.QPushButton)
     ]
     assert texts.count("Import Afterburner") == 1
-    runs = []
-    monkeypatch.setattr(
-        window.profiles_tab.page, "run_afterburner_import", lambda: runs.append(1)
-    )
+    page = window.profiles_tab.page
+    chosen = []
+    monkeypatch.setattr(page.dialogs, "afterburner_entry", chosen.append)
     window.tabs.setCurrentIndex(shell.LIBRARY_TAB)
     window.auto_uv_page.import_button.click()
-    assert runs == [1] and window.tabs.currentIndex() == 1
+    assert chosen == [page] and window.tabs.currentIndex() == 1
+    assert window.status_sources["profiles"] == page.status()
 
 
 def test_running_tier_label_follows_what_runs():

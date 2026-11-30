@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import tomllib
 from pathlib import Path
-from types import SimpleNamespace
 
 import integrations.afterburner.profile_import as afterburner_import
 import profiles.uv.profile_fan_curve as fan_profiles
@@ -32,9 +31,6 @@ from profiles.uv.profile_vf_curve import (
 )
 from ui.controllers.scan import ScanController
 from ui.features.tuning.gpu_selection import (
-    GpuChoice,
-    gpu_choices_from_nvml_identities,
-    gpu_choices_with_fallback,
     persist_runtime_gpu_index,
 )
 from ui.features.tuning.tuning import auto_uv_performance_preset_label, auto_uv_preset
@@ -43,42 +39,6 @@ from ui.features.tuning.verify import (
     progress_percent,
     workload_label,
 )
-from ui.main import parse_gui_args, parse_gui_launch_options
-
-
-def test_ui_launcher_ignores_old_new_ui_flag() -> None:
-    argv = parse_gui_args(["pburn-ui", "--new-ui"])
-
-    assert argv == ["pburn-ui"]
-
-
-def test_ui_launcher_accepts_gpu_index_without_passing_it_to_qt() -> None:
-    options = parse_gui_launch_options(
-        ["pburn-ui", "--gpu-index", "2", "--style", "Fusion"]
-    )
-
-    assert options.qt_argv == ["pburn-ui", "--style", "Fusion"]
-    assert options.gpu_index == 2
-
-
-def test_ui_launcher_accepts_index_alias() -> None:
-    options = parse_gui_launch_options(["pburn-ui", "--index=1"])
-
-    assert options.qt_argv == ["pburn-ui"]
-    assert options.gpu_index == 1
-
-
-def test_ui_launcher_passes_through_non_gui_options() -> None:
-    options = parse_gui_launch_options(
-        ["pburn-ui", "--auto-uv-tail-rise-bins=5", "--style", "Fusion"]
-    )
-
-    assert options.qt_argv == [
-        "pburn-ui",
-        "--auto-uv-tail-rise-bins=5",
-        "--style",
-        "Fusion",
-    ]
 
 
 def test_new_ui_package_is_installed() -> None:
@@ -88,40 +48,6 @@ def test_new_ui_package_is_installed() -> None:
 
     assert {"ui", "ui.components", "ui.controllers", "ui.dialogs"} <= packages
     assert "*.png" in package_data["ui.assets"]
-
-
-def test_gpu_selection_builds_nvml_identity_choices() -> None:
-    choices = gpu_choices_from_nvml_identities(
-        [
-            SimpleNamespace(
-                index=0,
-                name="NVIDIA GeForce RTX 4090",
-                pci_bus_id="00000000:01:00.0",
-                uuid="GPU-4090",
-            ),
-            SimpleNamespace(
-                index=1,
-                name="NVIDIA GeForce RTX 5090",
-                pci_bus_id="00000000:03:00.0",
-                uuid="GPU-5090",
-            ),
-        ]
-    )
-
-    assert [choice.index for choice in choices] == [0, 1]
-    assert choices[0].label == "GPU 0 - NVIDIA GeForce RTX 4090 (01:00.0)"
-    assert choices[1].label == "GPU 1 - NVIDIA GeForce RTX 5090 (03:00.0)"
-
-
-def test_gpu_selection_falls_back_to_the_detected_card() -> None:
-    choices, selected = gpu_choices_with_fallback(
-        selected_index=2,
-        choices=[GpuChoice(index=0, name="NVIDIA GeForce RTX 4090")],
-    )
-
-    assert selected == 0
-    assert [choice.index for choice in choices] == [0]
-    assert choices[0].label == "GPU 0 - NVIDIA GeForce RTX 4090"
 
 
 def test_gpu_selection_persists_runtime_index(tmp_path) -> None:

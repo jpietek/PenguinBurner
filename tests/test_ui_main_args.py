@@ -7,15 +7,18 @@ import pytest
 from ui.main import parse_gui_args, parse_gui_launch_options
 
 
-def test_parse_gui_launch_options_gpu_index() -> None:
-    opts = parse_gui_launch_options(["pburn", "--gpu-index", "2", "extra"])
-    assert opts.gpu_index == 2
-    assert opts.qt_argv == ["pburn", "extra"]
-
-
-def test_parse_gui_launch_options_equals_forms() -> None:
-    opts = parse_gui_launch_options(["pburn", "--index=3"])
-    assert opts.gpu_index == 3
+@pytest.mark.parametrize(
+    ("args", "gpu_index", "qt_args"),
+    [
+        (["--gpu-index", "2", "--style", "Fusion"], 2, ["--style", "Fusion"]),
+        (["--index=3"], 3, []),
+        (["--auto-uv-tail-rise-bins=5", "--style", "Fusion"], None, ["--auto-uv-tail-rise-bins=5", "--style", "Fusion"]),
+    ],
+)
+def test_gui_consumes_gpu_selection_and_passes_other_options_to_qt(args, gpu_index, qt_args):
+    options = parse_gui_launch_options(["pburn-ui", *args])
+    assert options.gpu_index == gpu_index
+    assert options.qt_argv == ["pburn-ui", *qt_args]
 
 
 def test_parse_gui_launch_options_empty_argv_defaults() -> None:
@@ -32,7 +35,7 @@ def test_parse_gui_launch_options_rejects_bad_values() -> None:
 
 
 def test_parse_gui_args_returns_qt_argv() -> None:
-    assert parse_gui_args(["pburn", "--gpu-index", "1", "passthrough"]) == [
+    assert parse_gui_args(["pburn", "--new-ui", "--gpu-index", "1", "--style", "Fusion"]) == [
         "pburn",
-        "passthrough",
+        "--style", "Fusion",
     ]

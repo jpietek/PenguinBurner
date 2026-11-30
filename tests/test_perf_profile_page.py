@@ -24,10 +24,7 @@ from ui.components.perf_profile_plot import (
     LIVE_REFRESH_MS,
     OVERVIEW_CAPTION,
     REFRESH_MS,
-    densify_frametimes,
     frametime_ceiling,
-    hitch_points,
-    live_tail,
     y_tick_step,
 )
 from ui.design.style import install_theme
@@ -89,33 +86,6 @@ def source(tmp_path):
         "PENGUIN_BURNER_FRAME_HISTORY_DIR": str(live),
         "PENGUIN_BURNER_FRAME_HISTORY_SYSTEM_DIR": str(archive),
     })
-
-
-def test_densify_column_sizes():
-    # 30 min at 144 fps: 864 frames a column, 300 columns, newest at x = 0.
-    xs, *_ = densify_frametimes((1000 / 144,) * (30 * 60 * 144))
-    assert len(xs) == 300
-    assert xs[-1] == pytest.approx(0.0)
-    # 5 min at 60 fps hits the 200-frame floor: 90 columns.
-    assert len(densify_frametimes((1000 / 60,) * (5 * 60 * 60))[0]) == 90
-    assert len(densify_frametimes((10.0,) * 50)[0]) == 1
-    assert densify_frametimes(()) == ((), (), (), ())
-
-
-def test_hitch_rule_uses_the_column_median():
-    xs = (-3.0, -2.0, -1.0, 0.0)
-    medians = (16.7, 10.0, 33.4, 33.4)
-    maxes = (18.0, 45.0, 40.0, 90.0)
-    # A 60 fps cap or a steady 30 fps game is not a hitch.
-    assert hitch_points(xs, medians, maxes) == ((-2.0, 0.0), (45.0, 90.0))
-
-
-def test_live_tail_window_edge():
-    xs, values = live_tail((10.0,) * 2000, 10_000.0)
-    assert len(values) in (1000, 1001)
-    assert xs[-1] == pytest.approx(-0.01)
-    # One frame longer than the window is still shown.
-    assert live_tail((250.0,), 100.0) == ((-0.25,), (250.0,))
 
 
 def test_ceiling_and_ticks():

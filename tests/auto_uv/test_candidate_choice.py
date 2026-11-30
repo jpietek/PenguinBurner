@@ -7,6 +7,8 @@ import threading
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from auto_uv.final_verification import candidate_choice
 from auto_uv.final_verification.candidate_choice import (
     candidate_selection_summary as _candidate_selection_summary,
@@ -17,66 +19,21 @@ from auto_uv.final_verification.candidate_choice import (
 from auto_uv.run.crash_recovery import probe_summary_from_candidate_record
 
 
-def test_backend_final_choice_performance_mode_sorts_by_fps() -> None:
+@pytest.mark.parametrize(
+    ("mode", "label", "expected"),
+    [("performance", "fps", ["fast", "efficient"]), ("efficiency", "fps-per-w", ["efficient", "fast"])],
+)
+def test_backend_final_choice_ranks_by_the_mode_metric(mode, label, expected):
     candidates = [
-        {
-            "candidate_id": "fast",
-            "candidate_voltage_mv": 930,
-            "lock_clock_mhz": 2760,
-            "avg_fps": 160.0,
-            "efficiency_fps_per_w": 0.65,
-        },
-        {
-            "candidate_id": "efficient",
-            "candidate_voltage_mv": 900,
-            "lock_clock_mhz": 2700,
-            "avg_fps": 150.0,
-            "efficiency_fps_per_w": 0.75,
-        },
+        {"candidate_id": "fast", "candidate_voltage_mv": 930, "lock_clock_mhz": 2760,
+         "avg_fps": 160.0, "efficiency_fps_per_w": 0.65},
+        {"candidate_id": "efficient", "candidate_voltage_mv": 900, "lock_clock_mhz": 2700,
+         "avg_fps": 150.0, "efficiency_fps_per_w": 0.75},
     ]
-
-    sorted_candidates, sort_label = _sorted_backend_final_choice_candidates(
-        candidates,
-        auto_uv_mode="performance",
-        base_probe=None,
-    )
-
-    assert sort_label == "fps"
-    assert [candidate["candidate_id"] for candidate in sorted_candidates] == [
-        "fast",
-        "efficient",
-    ]
-
-
-def test_backend_final_choice_efficiency_mode_sorts_by_fps_per_w() -> None:
-    candidates = [
-        {
-            "candidate_id": "efficient",
-            "candidate_voltage_mv": 900,
-            "lock_clock_mhz": 2700,
-            "avg_fps": 150.0,
-            "efficiency_fps_per_w": 0.75,
-        },
-        {
-            "candidate_id": "fast",
-            "candidate_voltage_mv": 930,
-            "lock_clock_mhz": 2760,
-            "avg_fps": 160.0,
-            "efficiency_fps_per_w": 0.65,
-        },
-    ]
-
-    sorted_candidates, sort_label = _sorted_backend_final_choice_candidates(
-        candidates,
-        auto_uv_mode="efficiency",
-        base_probe=None,
-    )
-
-    assert sort_label == "fps-per-w"
-    assert [candidate["candidate_id"] for candidate in sorted_candidates] == [
-        "efficient",
-        "fast",
-    ]
+    for order in (candidates, candidates[::-1]):
+        ranked, sort_label = _sorted_backend_final_choice_candidates(order, auto_uv_mode=mode, base_probe=None)
+        assert sort_label == label
+        assert [row["candidate_id"] for row in ranked] == expected
 
 
 def _final_choice_base_curve() -> list[dict]:

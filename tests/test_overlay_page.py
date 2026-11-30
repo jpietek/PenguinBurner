@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import os
 import shutil
-from dataclasses import replace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -18,11 +17,8 @@ import ui.shell_window as shell
 from integrations.launchers.library import LibraryGame
 from overlay.config import (
     OVERLAY_CONFIG_ENV,
-    default_overlay_config,
     load_overlay_config,
-    save_overlay_config,
 )
-from overlay.live_preview import MISSING_EXECUTABLE_MESSAGE
 from ui.components import overlay_config
 from ui.features.overlay import overlay_page
 from ui.features.overlay.overlay_page import OverlayPage, OverlayPanel
@@ -75,41 +71,6 @@ def test_shell_window_hosts_the_page_on_the_overlay_tab(qtbot, telemetry):
     assert not page.panel.timer.isActive()
 
 
-def test_opening_writes_nothing_and_each_edit_saves_overlay_toml(panel, tmp_path):
-    path = tmp_path / "overlay.toml"
-    assert not path.exists()
-    panel.position_combo.setCurrentText("Bottom left")
-    saved = load_overlay_config(path)
-    assert saved.position == "bottom_left"
-    # The classic save normalises the renderer on an explicit edit.
-    assert saved.renderer == "blended"
-    panel.opacity_slider.setValue(40)
-    assert round(load_overlay_config(path).opacity * 100) == 40
-    panel.enabled_switch.click()
-    assert load_overlay_config(path).enabled == panel.config.enabled
-
-
-def test_metric_edits_keep_at_least_one_item(panel, tmp_path):
-    path = tmp_path / "overlay.toml"
-    save_overlay_config(
-        replace(default_overlay_config(enabled=True), enabled_item_ids=("base_fps",)), path
-    )
-    panel.refresh_preview()
-    assert panel.item_checkboxes["base_fps"].isChecked()
-    panel.item_checkboxes["base_fps"].setChecked(False)
-    assert load_overlay_config(path).enabled_item_ids == ("base_fps",)
-    assert panel.status_label.text() == "Keep at least one overlay item enabled."
-    panel.item_checkboxes["power_w"].setChecked(True)
-    assert "power_w" in load_overlay_config(path).enabled_item_ids
-
-
-def test_shortcut_and_cli_edits_reload_on_refresh(panel, tmp_path):
-    path = tmp_path / "overlay.toml"
-    save_overlay_config(replace(default_overlay_config(enabled=True), position="top_right"), path)
-    panel.refresh_preview()
-    assert panel.position_combo.currentText() == "Top right"
-
-
 def test_a_failed_save_reports_and_restores_the_saved_settings(panel, monkeypatch, tmp_path):
     def refuse(*_args, **_kwargs):
         raise PermissionError(13, "Permission denied")
@@ -154,11 +115,6 @@ def test_readings_come_from_telemetry_and_the_running_tier(panel, telemetry):
 
 
 def test_live_preview_runs_the_layer_command_and_follows_saves(panel, monkeypatch, tmp_path):
-    monkeypatch.setattr(overlay_config, "live_preview_command", lambda: None)
-    panel.live_button.click()
-    assert panel._live_process is None
-    assert panel.status_label.text() == MISSING_EXECUTABLE_MESSAGE
-
     sleep = shutil.which("sleep")
     assert sleep
     monkeypatch.setattr(overlay_config, "live_preview_command", lambda: [sleep, "30"])

@@ -8,16 +8,15 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from cli import runtime_config_file
-from cli.runtime_config_file import runtime_gpu_index
 import pytest
 
-import ui.features.tuning.gpu_selection as gpu_selection
-import ui.features.tuning.tuning as tuning
+from cli import runtime_config_file
+from cli.runtime_config_file import runtime_gpu_index
+from ui.features.tuning import gpu_selection, tuning
 from ui.features.tuning.gpu_selection import (
     GpuChoice,
-    gpu_choices_with_fallback,
     gpu_choices_from_nvml_identities,
+    gpu_choices_with_fallback,
     persist_runtime_gpu_index,
 )
 from ui.features.tuning.tuning import (
@@ -25,10 +24,10 @@ from ui.features.tuning.tuning import (
     auto_uv_nvml_info_text,
     auto_uv_performance_preset_label,
     auto_uv_performance_preset_tooltip,
-    auto_uv_target_default,
     auto_uv_power_limit_default,
     auto_uv_scan_estimate_minutes,
     auto_uv_scan_estimate_text,
+    auto_uv_target_default,
     auto_uv_voltage_floor_range_mv,
     memory_offset_mhz_range,
 )
@@ -77,11 +76,14 @@ def test_gpu_choices_from_nvml_identities_skips_bad_rows_and_dupes() -> None:
             ),
             SimpleNamespace(index="x", name="bad-index"),
             SimpleNamespace(index=0, name="duplicate"),
-            SimpleNamespace(index=1, name="RTX 4080"),
+            SimpleNamespace(index=1, name="RTX 4080", pci_bus_id="0000:03:00.0"),
+            SimpleNamespace(index=2, name="RTX 4090"),
         ]
     )
-    assert [(c.index, c.name) for c in choices] == [(0, "RTX 4090"), (1, "RTX 4080")]
-    assert choices[1].pci_bus_id == ""
+    assert [(c.index, c.name) for c in choices] == [(0, "RTX 4090"), (1, "RTX 4080"), (2, "RTX 4090")]
+    assert choices[0].label == "GPU 0 - RTX 4090 (01:00.0)"
+    assert choices[1].label == "GPU 1 - RTX 4080 (03:00.0)"
+    assert choices[2].pci_bus_id == "" and choices[2].label == "GPU 2 - RTX 4090"
 
 
 def test_detected_gpu_choices_empty_without_daemon_capabilities(monkeypatch) -> None:
@@ -147,7 +149,8 @@ def test_stale_saved_gpu_does_not_create_a_phantom_or_rewrite_config(tmp_path) -
 
 def test_scan_dialog_cannot_start_without_a_detected_gpu(qapp, monkeypatch) -> None:
     from PySide6 import QtCore, QtGui, QtWidgets
-    import ui.dialogs.scan_tuning as scan_tuning
+
+    from ui.dialogs import scan_tuning
 
     monkeypatch.setattr(gpu_selection, "detected_gpu_choices", lambda: [])
     monkeypatch.setattr(
@@ -183,20 +186,6 @@ def test_runtime_gpu_index_reads_config_and_defaults(tmp_path, monkeypatch) -> N
 
     monkeypatch.setattr(runtime_config_file, "load_raw_runtime_config", _boom)
     assert runtime_gpu_index(tmp_path / "c.toml") == 0
-
-
-def test_persist_runtime_gpu_index_writes_selected(tmp_path, monkeypatch) -> None:
-    written = {}
-    monkeypatch.setattr(
-        gpu_selection, "load_raw_runtime_config", lambda _p: {"other": 1}
-    )
-    monkeypatch.setattr(
-        gpu_selection, "write_config", lambda path, cfg: written.update(cfg)
-    )
-    result = persist_runtime_gpu_index(4, config_path=tmp_path / "c.toml")
-    assert result == 4
-    assert written["gpu"]["index"] == 4
-    assert written["other"] == 1
 
 
 def test_persist_runtime_gpu_index_never_rewrites_an_unreadable_config(

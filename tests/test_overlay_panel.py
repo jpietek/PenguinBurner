@@ -187,6 +187,7 @@ def test_the_last_metric_cannot_be_deselected_in_the_inline_editor(
 
     assert panel.item_checkboxes["base_fps"].isChecked()
     assert load_overlay_config(panel.config_path).enabled_item_ids == ("base_fps",)
+    assert panel.status_label.text() == "Keep at least one overlay item enabled."
     assert panel.section_count_labels["Frame rate"].text() == "1 selected"
     panel.section_edit_buttons["Frame rate"].click()
     assert not panel.item_rows["base_fps"].isHidden()
@@ -296,6 +297,7 @@ def test_external_config_refresh_updates_controls_without_writing_or_closing_edi
     panel.refresh_preview()
 
     assert panel.config == load_overlay_config(panel.config_path)
+    assert panel.position_combo.currentText() == "Bottom left"
     assert panel.enabled_switch.isChecked()
     assert panel.scale_slider.value() == OVERLAY_SCALE_OPTIONS.index(2.0)
     assert panel.scale_value_label.text() == "200%"
