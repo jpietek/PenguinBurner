@@ -187,7 +187,7 @@ def test_missing_measurement_or_workload_confirmation_is_not_a_pass(tmp_path, ba
     assert json.loads(scan.journal.read_text())["pending_q2"]
 
 
-def test_final_stock_drift_invalidates_whole_ranking(tmp_path):
+def test_final_stock_drift_invalidates_whole_ranking_but_keeps_measurements(tmp_path):
     scan = Scan(tmp_path)
 
     def drift(steps, seconds, row):
@@ -196,9 +196,55 @@ def test_final_stock_drift_invalidates_whole_ranking(tmp_path):
         return row
 
     scan.adjust = drift
-    with pytest.raises(RuntimeError, match="baseline drift"):
-        scan.run()
+    report = scan.run()
     assert scan.measured[-1] == (STOCK, 10)
+    assert "baseline drift" in report["baseline_drift"]
+    for profile in report["measured_profiles"].values():
+        assert profile["stock_fallback"]
+    assert any(r["steps_down"] == AB for r in report["region_trials"])
+    assert len(report["reference_dose_response"]) == 5
+    assert scan.steps == STOCK
+
+
+def test_pre_confirmation_drift_skips_confirmations_and_keeps_probe_data(tmp_path):
+    scan = Scan(tmp_path)
+
+    def drift(steps, seconds, row):
+        if steps == STOCK and scan.measured.count((STOCK, 10)) == 2:
+            row["avg_fps"] = 90
+        return row
+
+    scan.adjust = drift
+    report = scan.run()
+    assert "baseline drift" in report["baseline_drift"]
+    assert scan.measured.count((STOCK, 10)) == 2
+    assert all(seconds == 4 for steps, seconds in scan.measured if steps != STOCK)
+    assert {r["stage"] for r in report["region_trials"]} == {
+        "Full stock baseline",
+        "Probe stock baseline",
+        "Single-reference probe",
+        "Pre-confirmation stock baseline",
+    }
+    for profile in report["measured_profiles"].values():
+        assert profile["stock_fallback"]
+    assert scan.steps == STOCK
+
+
+def test_clock_closing_drift_keeps_the_starting_clock_without_aborting(tmp_path):
+    scan = ClockScan(tmp_path)
+    measure = scan.measure
+
+    def replay(seconds):
+        row = measure(seconds)
+        if scan.pair == (AB, 2500) and scan.writes.count(scan.pair) == 2:
+            row["avg_power_w"] = 90
+        return row
+
+    scan.measure = replay
+    report = scan.run()
+    assert report["clock_fallback"] and report["sclk_max_mhz"] == 2500
+    assert "baseline drift" in report["baseline_drift"]
+    assert scan.pair == (STOCK, 2500)
 
 
 def test_partial_write_failure_still_restores_and_retains_uncertain_vector(tmp_path):

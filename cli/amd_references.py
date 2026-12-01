@@ -255,7 +255,8 @@ def run_reference_command(
                         )
                         result["clock_trials"] = perf.pop("clock_trials")
                         result["fixed_curve_clock"] = {
-                            key: perf[key] for key in ("sclk_max_mhz", "avg_fps", "clock_fallback")
+                            key: perf[key]
+                            for key in ("sclk_max_mhz", "avg_fps", "clock_fallback", "baseline_drift")
                         }
                         voltage_only = result["measured_profiles"]["performance"]
                         if not perf["clock_fallback"] and perf["avg_fps"] > voltage_only["avg_fps"]:
