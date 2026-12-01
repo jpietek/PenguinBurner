@@ -285,7 +285,8 @@ def test_five_zone_optional_core_uses_verified_efficiency_references(scan, monke
         set_pair(verified["steps_down"], target_core_mhz)
         assert card["sclk_max_mhz"] == 2516 and state["values"][2] == 3775
         return {"sclk_max_mhz": target_core_mhz, "avg_fps": clock_fps, "clock_fallback": False,
-                "clock_trials": [{"sclk_max_mhz": target_core_mhz}], "winner": "clock"}
+                "clock_trials": [{"sclk_max_mhz": target_core_mhz}], "winner": "clock",
+                "baseline_drift": None}
 
     monkeypatch.setattr(amd_references, "run_reference_scan", curve)
     monkeypatch.setattr(amd_references, "run_reference_clock_scan", clock)

@@ -462,29 +462,40 @@ impl Trial {
                     return Err(error);
                 }
                 let observed = Controls::capture(device)?;
-                let mut expected = self.controls.clone();
-                if self.owned_core.is_some()
-                    && observed.clocks.sclk_max_mhz != self.controls.clocks.sclk_max_mhz
-                {
-                    expected.clocks.sclk_max_mhz = self.owned_core;
-                }
-                // A reset can return just the clock to our original ceiling. A table
-                // upload can reset the power cap too, so protect any new owner's value.
-                expected.cap = observed.cap;
-                if observed != expected {
+                // Manual fan duty and manual DPM level masks are not captured, so the
+                // SMU reset of a table upload could not re-apply them. Leave that owner alone.
+                if observed.fan == 1 || observed.mode == "manual" {
                     return Err(error);
                 }
+                // The table is still ours, so restore it even when another program
+                // changed unrelated controls. Adopt that program's current values so the
+                // reinstatement after the upload re-applies them instead of ours.
+                let mut adopted = observed.clone();
+                let observed_core = observed.clocks.sclk_max_mhz;
                 if self.owned_core.is_some() {
-                    self.owned_core = observed.clocks.sclk_max_mhz;
+                    let ours = observed_core.is_some()
+                        && (observed_core == self.owned_core
+                            || observed_core == self.previous_core);
+                    if ours {
+                        // restore_core below lowers our raised ceiling to the original.
+                        adopted.clocks.sclk_max_mhz = self.controls.clocks.sclk_max_mhz;
+                    }
+                    self.owned_core = observed_core;
                 }
-                if self.controls.cap != observed.cap {
+                let mut others = adopted.clone();
+                others.cap = self.controls.cap;
+                if others != self.controls {
+                    cap_notice = Some(
+                        "GPU controls changed externally; original PowerPlay table restored and the new controls preserved",
+                    );
+                } else if self.controls.cap != observed.cap {
                     cap_notice = Some(if observed.cap.is_some() {
                         "Power cap changed externally; owned Radeon settings restored and external cap preserved"
                     } else {
                         "Owned Radeon settings restored; power cap was unreadable before rollback and cannot be verified"
                     });
                 }
-                self.controls.cap = observed.cap;
+                self.controls = adopted;
                 live
             }
             Err(error) => return Err(error),
@@ -608,25 +619,88 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn unexpected_core_or_power_cap_ends_ownership_without_overwriting_controls() {
+    fn external_core_change_restores_owned_table_and_keeps_the_new_core() {
         let tmp = tempfile::tempdir().unwrap();
         let d = tmp.path();
         let original = fixture(d);
         let mut trial = Trial::acquire(d, Q2, Some(2491)).unwrap();
         use_simulated_clock(&mut trial);
-        let refs = trial
+        trial
             .set(d, Q2, [0, 1, 1, 1, 1], Some((2491, 2541)))
             .unwrap();
         simulate_clock(d, 2550).unwrap();
         assert!(trial.restore(d, false).unwrap_err().is::<ControlChanged>());
-        assert_eq!(decode(&fs::read(d.join("pp_table")).unwrap()), Some(refs));
-        simulate_clock(d, 2541).unwrap();
+        assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
+        assert_eq!(read_table(d).unwrap().sclk_max_mhz, Some(2550));
+        // The adopted controls now match, so a later cleanup has nothing left to do.
+        trial.restore(d, false).unwrap();
+        assert_eq!(read_table(d).unwrap().sclk_max_mhz, Some(2550));
+    }
+
+    #[test]
+    fn external_power_cap_keeps_cap_and_restores_owned_core_and_table() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let original = fixture(d);
+        let mut trial = Trial::acquire(d, Q2, Some(2491)).unwrap();
+        use_simulated_clock(&mut trial);
+        trial
+            .set(d, Q2, [0, 1, 1, 1, 1], Some((2491, 2541)))
+            .unwrap();
         let cap = d.join("hwmon/hwmon0/power1_cap");
         fs::write(&cap, "95000000").unwrap();
         assert!(trial.restore(d, false).unwrap_err().is::<ControlChanged>());
         assert_eq!(fs::read_to_string(cap).unwrap(), "95000000");
         assert_eq!(read_table(d).unwrap().sclk_max_mhz, Some(2491));
         assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
+    }
+
+    #[test]
+    fn unrelated_external_controls_do_not_leave_the_trial_table_live() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let original = fixture(d);
+        let mut trial = Trial::acquire(d, Q2, Some(2491)).unwrap();
+        use_simulated_clock(&mut trial);
+        trial
+            .set(d, Q2, [0, 1, 1, 1, 1], Some((2491, 2541)))
+            .unwrap();
+        // For example GameMode or power-profiles-daemon during the workload.
+        fs::write(d.join("power_dpm_force_performance_level"), "high").unwrap();
+        fs::write(
+            d.join("pp_power_profile_mode"),
+            "PROFILE_INDEX(NAME)\n 0 BOOTUP_DEFAULT:\n 1 3D_FULL_SCREEN*:",
+        )
+        .unwrap();
+        let error = trial.restore(d, false).unwrap_err();
+        assert!(error.is::<ControlChanged>());
+        assert!(error.to_string().contains("new controls preserved"));
+        assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
+        assert_eq!(read_table(d).unwrap().sclk_max_mhz, Some(2491));
+        assert_eq!(
+            fs::read_to_string(d.join("power_dpm_force_performance_level")).unwrap(),
+            "high"
+        );
+        assert!(!trial.pending_recovery());
+        trial.restore(d, false).unwrap();
+    }
+
+    #[test]
+    fn manual_fan_or_dpm_owner_keeps_the_trial_table_for_a_reboot() {
+        for (attr, value) in [
+            ("hwmon/hwmon0/pwm1_enable", "1"),
+            ("power_dpm_force_performance_level", "manual"),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = tmp.path();
+            fixture(d);
+            let mut trial = Trial::acquire(d, Q2, None).unwrap();
+            let refs = trial.set(d, Q2, [0, 0, 1, 0, 0], None).unwrap();
+            fs::write(d.join(attr), value).unwrap();
+            assert!(trial.restore(d, false).unwrap_err().is::<ControlChanged>());
+            assert_eq!(decode(&fs::read(d.join("pp_table")).unwrap()), Some(refs));
+            assert_eq!(fs::read_to_string(d.join(attr)).unwrap(), value);
+        }
     }
 
     #[test]

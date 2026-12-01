@@ -141,17 +141,22 @@ def _measure_trial(
     }
 
 
-def _drift(before: dict, after: dict) -> None:
+def _drift_reason(before: dict, after: dict) -> str | None:
     for key in ("avg_fps", "avg_power_w"):
         if abs(after[key] / before[key] - 1) > 0.03:
-            raise RuntimeError(f"Stock baseline drift exceeds 3% for {key}")
+            return f"Stock baseline drift exceeds 3% for {key}"
     if (
         abs(after["temperature_c"] - before["temperature_c"])
         > _RULES.max_temperature_delta_c
     ):
-        raise RuntimeError(
-            "Stock baseline temperature drift exceeds the scan tolerance"
-        )
+        return "Stock baseline temperature drift exceeds the scan tolerance"
+    return None
+
+
+def _drift(before: dict, after: dict) -> None:
+    reason = _drift_reason(before, after)
+    if reason:
+        raise RuntimeError(reason)
 
 
 def _rejection(row: dict, stock: dict, objective: str) -> str | None:
@@ -446,7 +451,12 @@ def run_reference_scan(
             log(f"Probe {steps}: {'/'.join(sorted(objectives)) or 'no ranking gain'}")
 
     confirm_stock = baseline(final_seconds, "Pre-confirmation stock baseline")
-    _drift(full_stock, confirm_stock)
+    # Drift after the probes voids the ranking but not the recorded trials or
+    # the dose response, which are the purpose of this experiment.
+    drift = _drift_reason(full_stock, confirm_stock)
+    if drift:
+        log(f"{drift}; skipping confirmations and keeping the starting table")
+        proposals = []
     confirmed: dict[str, list[dict]] = {obj: [] for obj in _METRICS}
 
     def confirm(steps: tuple[int, ...], stage: str) -> None:
@@ -480,13 +490,19 @@ def run_reference_scan(
             combinations.add(vector)
     for steps in sorted(combinations, key=lambda x: (sum(x), x)):
         confirm(steps, "Full combined-reference confirmation")
-    closing = baseline(final_seconds, "Final stock baseline")
-    _drift(full_stock, closing)
-    _drift(confirm_stock, closing)
+    closing = (
+        confirm_stock if drift else baseline(final_seconds, "Final stock baseline")
+    )
+    if not drift:
+        drift = _drift_reason(full_stock, closing) or _drift_reason(
+            confirm_stock, closing
+        )
+        if drift:
+            log(f"{drift}; no candidate can be ranked against stock")
     profiles = {}
     for obj, metric in _METRICS.items():
         eligible = []
-        for candidate in confirmed[obj]:
+        for candidate in [] if drift else confirmed[obj]:
             reason = _rejection(candidate, closing, obj)
             if reason:
                 log(
@@ -506,6 +522,7 @@ def run_reference_scan(
         "region_trials": rows,
         "measured_profiles": profiles,
         "reference_dose_response": response,
+        "baseline_drift": drift,
     }
 
 
@@ -629,10 +646,13 @@ def run_reference_clock_scan(
         if trial(clock, "Full reference and core confirmation")["outcome"] != "passed":
             break
     selected = control
+    drift = None
     if len(rows) > 1:
         closing = trial(start_core_mhz, "Closing fixed-curve clock control")
-        _drift(control, closing)
-        for row in rows[1:-1]:
+        drift = _drift_reason(control, closing)
+        if drift:
+            log(f"{drift}; keeping the fixed curve at the starting clock")
+        for row in [] if drift else rows[1:-1]:
             if row["outcome"] != "passed":
                 continue
             for baseline in (control, closing):
@@ -659,4 +679,5 @@ def run_reference_clock_scan(
         "curve_control_fps": control["avg_fps"],
         "region_comparison": "fixed Efficiency curve at the starting core ceiling",
         "clock_trials": rows,
+        "baseline_drift": drift,
     }
