@@ -421,3 +421,15 @@ def test_unmeasured_lost_or_cancelled_signed_finalist_restores_original(tmp_path
     journal, = tmp_path.glob("*-sclk-offset-*-core.json")
     blocked = 0 if isinstance(failure, amd_opencl.AmdWorkloadInterrupted) else None
     assert json.loads(journal.read_text())["limit_mhz"] == blocked
+
+
+def test_run_stopped_on_the_stock_rung_does_not_block_the_next_scan(tmp_path):
+    from auto_uv.amd_sweep import _previous_limit
+
+    journal = tmp_path / "record.json"
+    journal.write_text('{"in_progress_mv": 0, "limit_mv": null}')
+    assert _previous_limit(journal) is None
+    journal.write_text('{"in_progress_mv": 0, "limit_mv": -30}')
+    assert _previous_limit(journal) == -30
+    journal.write_text('{"in_progress_mv": -15, "limit_mv": -30}')
+    assert _previous_limit(journal) == -15

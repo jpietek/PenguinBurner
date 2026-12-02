@@ -17,6 +17,8 @@ def test_private_report_contains_timestamped_samples_from_selected_pci(
     tmp_path, monkeypatch, capsys
 ):
     monkeypatch.setattr(diagnostics, "default_user_config_dir", lambda: tmp_path)
+    # The appended daemon journal is file-only; everything else mirrors to stderr.
+    monkeypatch.setattr(diagnostics, "_daemon_journal", lambda _since: [])
     root = tmp_path / "pci"
     monkeypatch.setattr(diagnostics, "_PCI_DEVICES", root)
     device = root / PCI
@@ -404,9 +406,10 @@ def test_scan_log_appends_daemon_journal_and_hides_home(tmp_path, monkeypatch, c
 
     monkeypatch.setattr(diagnostics.subprocess, "run", journalctl)
     with diagnostics.amd_scan_diagnostics() as report:
-        report.log("work")
+        report.log(f"Q2RTX log: {tmp_path}/q2rtx/run.log")
     text = report.path.read_text()
     assert "Radeon scan log: ~/.config/debug-logs/amd-scan-" in text
+    assert "Q2RTX log: ~/q2rtx/run.log" in text and str(tmp_path) not in text
     if journal == "ok":
         assert "Daemon journal: 2026-12-02T10:00:00 burnerd: lease restored" in text
     else:
@@ -414,3 +417,20 @@ def test_scan_log_appends_daemon_journal_and_hides_home(tmp_path, monkeypatch, c
         assert "attach `journalctl -u penguin-burnerd.service -b` by hand" in text
     err = capsys.readouterr().err
     assert "Daemon journal" not in err and "daemon journal line(s)" in err
+
+
+@pytest.mark.parametrize("preset", [None, "radeonsi,iris"])
+def test_opencl_worker_enables_rusticl_unless_the_user_chose(monkeypatch, preset):
+    if preset is None:
+        monkeypatch.delenv("RUSTICL_ENABLE", raising=False)
+    else:
+        monkeypatch.setenv("RUSTICL_ENABLE", preset)
+    seen = {}
+
+    def worker(command, **kwargs):
+        seen["env"] = kwargs["env"]
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(amd_opencl.subprocess, "run", worker)
+    assert amd_opencl.check_amd_opencl(PCI, 0)
+    assert seen["env"]["RUSTICL_ENABLE"] == (preset or "radeonsi")

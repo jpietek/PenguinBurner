@@ -10,6 +10,12 @@ use std::path::{Path, PathBuf};
 pub const DRIVER: &str = "/sys/bus/pci/drivers/amdgpu";
 const OD: &str = "pp_od_clk_voltage";
 const FLOOR_MV: i32 = -150;
+pub(crate) const LACT_REASON: &str =
+    "LACT is managing GPU tuning. Stop it with: sudo systemctl stop lactd";
+const OVERDRIVE_OFF: &str = concat!(
+    "The driver does not expose a readable OD_VDDGFX_OFFSET. ",
+    "Enable OverDrive with the kernel parameter amdgpu.ppfeaturemask=0xffffffff and reboot."
+);
 
 #[derive(Debug, Default, Serialize)]
 pub struct Overdrive {
@@ -182,7 +188,7 @@ impl Overdrive {
 
     pub fn reason(&self) -> Option<&'static str> {
         match self.offset_mv {
-            None => Some("The driver does not expose a readable OD_VDDGFX_OFFSET."),
+            None => Some(OVERDRIVE_OFF),
             Some(_) if self.min_offset_mv.is_none() => {
                 Some("The driver does not advertise a usable VDDGFX_OFFSET range.")
             }
@@ -305,7 +311,7 @@ pub fn cards(driver: &Path, lact: bool) -> io::Result<Vec<Card>> {
         let boundaries = boundaries::status(&device, &device_id, &od, lact);
         boundaries.restrict_scalar_range(&mut od);
         let reason = if lact {
-            Some("LACT is managing GPU tuning.")
+            Some(LACT_REASON)
         } else {
             boundaries
                 .scalar_reason(od.offset_mv)
@@ -320,7 +326,7 @@ pub fn cards(driver: &Path, lact: bool) -> io::Result<Vec<Card>> {
         };
         let reference_reason = calibration_references_mv.and_then(|_| {
             if lact {
-                return Some("LACT is managing GPU tuning.".to_owned());
+                return Some(LACT_REASON.to_owned());
             }
             references::Controls::check_start(&device)
                 .err()

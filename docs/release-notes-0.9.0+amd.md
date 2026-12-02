@@ -4,11 +4,11 @@ This branch adds a temporary Radeon voltage-offset scan to the 0.9.0 UI and game
 
 ## Preparing the experimental build
 
-From this branch on a Linux desktop with the project build dependencies installed, build the native wheel into a dedicated virtual environment. The service install below replaces the machine’s existing PenguinBurner daemon. Use this step on the test machine when ready to switch versions.
+From this branch on a Linux desktop with Rust 1.82 or newer (use rustup on Ubuntu LTS), build the native wheel into a dedicated virtual environment. The service install below replaces the machine’s existing PenguinBurner daemon. Use this step on the test machine when ready to switch versions.
 
 ```sh
 python3 -m venv .venv
-PENGUIN_BURNER_REQUIRE_DAEMON=1 PENGUIN_BURNER_REQUIRE_NATIVE_LAYER=1 PENGUIN_BURNER_REQUIRE_NATIVE_LAYER32=1 PENGUIN_BURNER_REQUIRE_NVAPI_SHIM=1 .venv/bin/python -m pip install .
+PENGUIN_BURNER_REQUIRE_DAEMON=1 .venv/bin/python -m pip install .
 .venv/bin/pburn-cli --install-systemd-service
 .venv/bin/pburn-cli --daemon-status
 ```

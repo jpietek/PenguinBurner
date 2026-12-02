@@ -16,13 +16,16 @@ from cli.amd_references import (
     run_reference_command,
 )
 from runtime.daemon_client import (
+    DaemonCompatibilityError,
     amd_release_offset,
     amd_set_offset,
     amd_status,
     daemon_status,
+    require_daemon_capabilities,
 )
 from runtime.support.amd_scan_diagnostics import amd_scan_diagnostics, environment_lines
 from stability.amd_opencl import check_amd_opencl
+from stability.amd_preflight import radeon_workload_checks
 from stability.q2rtx.radeon import (
     benchmark_amd_q2rtx,
     check_amd_q2rtx,
@@ -106,6 +109,10 @@ def _selected_card(status, pci_bus_id):
     if not pci_bus_id:
         if len(cards) == 1:
             return cards[0]
+        # An integrated Radeon next to the tuned card exposes no offset control.
+        tunable = [card for card in cards if card.get("can_set_offset")]
+        if len(tunable) == 1:
+            return tunable[0]
         raise RuntimeError(
             "Specify a full PCI address from --amd-status."
             if cards
@@ -134,11 +141,36 @@ def _log_environment(diag, pci):
     diag.log(f"Vulkan {pci}: {radeon_vulkan_driver(pci)}")
 
 
-def _calibration_stage(pci, card, diag, offset_mv, *, enabled):
-    """Stage 2 of a chained RX 6600 XT run: five-point calibration on the global result."""
-    if not enabled:
-        return None
+def _workload_checks(pci, diag):
+    """Report every missing workload prerequisite at once, before any GPU write."""
+    checks = radeon_workload_checks(pci)
+    for passed, line in checks:
+        message = f"{'Ready' if passed else 'Problem'}: {line}"
+        if diag is None:
+            print(message, flush=True)
+        else:
+            diag.log(message)
+    problems = [line for passed, line in checks if not passed]
+    if problems and diag is not None:
+        raise RuntimeError(
+            "Fix these before scanning (no GPU setting was changed):\n" + "\n".join(problems)
+        )
+
+
+def _calibration_stage(pci, card, diag, offset_mv):
+    """Stage 2 of a chained RX 6600 XT run: five-point calibration on the global result.
+
+    Returns the stage report and whether the user interrupted it.
+    """
     try:
+        capabilities = daemon_status().get("capabilities") or ()
+        if "amd-reference-offset-v1" not in capabilities:
+            reason = (
+                "The running daemon predates five-point calibration on the global offset. "
+                "Reinstall the service: pburn-cli --install-systemd-service"
+            )
+            diag.log(f"Skipping five-point calibration: {reason}")
+            return {"skipped": reason}, False
         status = amd_status()
         current = _selected_card(status, pci)
         lact = bool(status.get("lact_active"))
@@ -147,13 +179,18 @@ def _calibration_stage(pci, card, diag, offset_mv, *, enabled):
         if not references_available(current, lact_active=lact):
             reason = current.get("reference_reason") or "Five-point calibration is unavailable."
             diag.log(f"Skipping five-point calibration: {reason}")
-            return {"skipped": reason}
+            return {"skipped": reason}, False
         diag.log(f"Stage 2: five-point calibration at the verified global offset {offset_mv:+d} mV")
-        return calibrate_references(current, diag, lact_active=lact, global_offset_mv=offset_mv)
+        stage = calibrate_references(current, diag, lact_active=lact, global_offset_mv=offset_mv)
+        return stage, False
+    except KeyboardInterrupt:
+        # The reference lease has been released; report stage 1 before exiting.
+        diag.log("Five-point calibration cancelled; the verified global result stands.")
+        return {"error": "Five-point calibration was cancelled."}, True
     except (RuntimeError, OSError, ValueError) as exc:
         # The daemon restores the table and offset; the verified global result stands.
         diag.log(f"Five-point calibration stopped: {exc}")
-        return {"error": str(exc)}
+        return {"error": str(exc)}, False
 
 
 def dispatch_amd(argv):
@@ -207,6 +244,13 @@ def _run(args, diag):
             f"Detected {len(status['cards'])} Radeon device(s); LACT active={status.get('lact_active')}; selected {json.dumps(public)}"
         )
         _log_environment(diag, pci)
+        try:
+            require_daemon_capabilities("amd-offset-scan-v1")
+        except DaemonCompatibilityError as exc:
+            raise RuntimeError(
+                f"{exc}. Reinstall the service from this build: pburn-cli --install-systemd-service"
+            ) from exc
+    _workload_checks(pci, diag)
     if args.amd_profile in ("five-zone", "six-zone"):
         if any(value is not None for value in (args.amd_step_mv, args.amd_floor_mv, args.amd_vram_boost_mhz)) or args.amd_vram_max:
             raise ValueError("Calibration uses its own voltage trials. Remove global offset and VRAM options.")
@@ -282,11 +326,19 @@ def _run(args, diag):
     calibrate = not args.amd_skip_calibration and references_available(
         card, lact_active=bool(status.get("lact_active"))
     )
+    stage2_reason = None
     if calibrate:
         plan.append(
             "Stage 2: hold the verified global offset and fine-tune five calibration points at the "
             "original core ceiling (skip with --amd-skip-calibration)."
         )
+    elif not args.amd_skip_calibration and card.get("calibration_references_mv"):
+        stage2_reason = (
+            "LACT is managing GPU tuning."
+            if status.get("lact_active")
+            else card.get("reference_reason") or "Five-point calibration is unavailable."
+        )
+        plan.append(f"Stage 2 (five-point calibration) will be skipped: {stage2_reason}")
     if diag is None:
         print("\n".join(plan), flush=True)
         if calibrate:
@@ -453,10 +505,17 @@ def _run(args, diag):
         "restored_settings": restored,
         "step_mv": step,
         "planned_offsets_mv": list(offsets),
-        "calibration": _calibration_stage(
-            pci, card, diag, result.verified_offset_mv, enabled=calibrate
-        ),
+        "calibration": {"skipped": stage2_reason} if stage2_reason else None,
     }
+    interrupted = False
+    if calibrate:
+        # Keep the verified global result even if stage 2 is stopped or the machine hangs.
+        diag.log("Stage 1 result " + json.dumps(report))
+        report["calibration"], interrupted = _calibration_stage(
+            pci, card, diag, result.verified_offset_mv
+        )
     diag.log("Final result " + json.dumps(report))
     print(json.dumps(report, indent=2), flush=True)
+    if interrupted:
+        raise KeyboardInterrupt
     return 0

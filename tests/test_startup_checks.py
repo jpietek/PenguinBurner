@@ -51,6 +51,13 @@ def test_warns_only_without_an_nvidia_device(shown, monkeypatch) -> None:
     assert shown()["warnings"] == []
 
 
+def test_radeon_only_machine_is_not_told_it_has_no_supported_gpu(shown, monkeypatch) -> None:
+    monkeypatch.setattr(checks, "running_daemon_needs_update", lambda: False)
+    monkeypatch.setattr(checks, "nvidia_driver_present", lambda: False)
+    monkeypatch.setattr(checks, "radeon_driver_present", lambda: True)
+    assert shown()["warnings"] == []
+
+
 def test_only_an_incompatible_running_daemon_is_offered_an_update(
     shown, monkeypatch
 ) -> None:

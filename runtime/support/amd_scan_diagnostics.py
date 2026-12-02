@@ -421,7 +421,7 @@ def environment_lines(pci_bdf: str) -> list[str]:
 def _daemon_journal(since: float) -> list[str]:
     command = [
         "journalctl", "-u", "penguin-burnerd.service", "--since", f"@{int(since)}",
-        "--no-pager", "-q", "-o", "short-iso",
+        "--no-pager", "-q", "-o", "short-iso", "--no-hostname",
     ]
     hint = "attach `journalctl -u penguin-burnerd.service -b` by hand"
     try:
@@ -447,7 +447,9 @@ class AmdScanDiagnostics:
 
     def log(self, message: str, *, terminal: bool = True) -> None:
         stamp = datetime.now(UTC).isoformat(timespec="milliseconds")
-        entries = "".join(f"{stamp} {part}\n" for part in str(message).splitlines())
+        # Testers post these logs publicly; workload log paths carry the home directory.
+        text = str(message).replace(str(Path.home()), "~")
+        entries = "".join(f"{stamp} {part}\n" for part in text.splitlines())
         with self._lock:
             if self._file is not None:
                 try:
@@ -518,9 +520,7 @@ def amd_scan_diagnostics() -> Iterator[AmdScanDiagnostics]:
             report.log(f"Could not open a Radeon diagnostic file: {exc}")
         try:
             if report.path is not None:
-                # Testers post this log publicly; keep their home directory out of it.
-                shown = str(report.path).replace(str(Path.home()), "~", 1)
-                report.log(f"Radeon scan log: {shown}")
+                report.log(f"Radeon scan log: {report.path}")
             yield report
         except KeyboardInterrupt:
             report.log("Radeon scan cancelled.")
@@ -533,13 +533,11 @@ def amd_scan_diagnostics() -> Iterator[AmdScanDiagnostics]:
         finally:
             if report.path is not None:
                 journal = _daemon_journal(started)
+                if journal:
+                    # The terminal mirrors the log except for this appended journal.
+                    report.log(f"Appending {len(journal)} daemon journal line(s) to the scan log.")
                 for line in journal:
                     report.log(line, terminal=False)
-                print(
-                    f"Added {len(journal)} daemon journal line(s) to the scan log.",
-                    file=sys.stderr,
-                    flush=True,
-                )
             with report._lock:
                 report._file = None
                 try:

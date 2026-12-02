@@ -49,6 +49,10 @@ def _previous_limit(journal: Path, *, clock: bool = False, signed: bool = False)
     if not isinstance(record, dict) or progress_key not in record or limit_key not in record:
         raise RuntimeError(f"Invalid AMD scan record at {journal}")
     limits = [v for v in (record[progress_key], record[limit_key]) if v is not None]
+    if not clock:
+        # A run stopped during the stock (0 mV) rung, for example by a closed terminal,
+        # says nothing about undervolt stability. Retest stock instead of blocking every run.
+        limits = [v for v in limits if v != 0]
     if any(type(v) is not int for v in limits) or (
         (clock and not signed and any(v <= 0 for v in limits)) or (not clock and any(v > 0 for v in limits))
     ):
@@ -89,8 +93,6 @@ def scan_offsets(
     if floor_mv is not None and not lowest <= floor_mv < 0:
         raise ValueError(f"Choose a scan floor between {lowest} and -1 mV")
     floor = lowest if floor_mv is None else floor_mv
-    if previous_limit == 0:
-        raise RuntimeError("A previous zero-offset baseline failed or was interrupted.")
     if previous_limit is not None:
         floor = max(floor, previous_limit + 1)
     if floor > -step_mv:

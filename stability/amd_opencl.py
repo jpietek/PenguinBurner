@@ -59,8 +59,17 @@ class AmdWorkloadInterrupted(RuntimeError):
     """The stress process hung, crashed or lost the device during a dispatch."""
 
 
+OPENCL_HINT = (
+    "Install an OpenCL loader with Mesa Rusticl (Fedora: mesa-libOpenCL, Arch: opencl-mesa, "
+    "Ubuntu: mesa-opencl-icd) or AMD's ROCm OpenCL. PenguinBurner enables Rusticl for radeonsi itself."
+)
+
+
 def _loader():
-    lib = c.CDLL(ctypes.util.find_library("OpenCL") or "libOpenCL.so.1")
+    try:
+        lib = c.CDLL(ctypes.util.find_library("OpenCL") or "libOpenCL.so.1")
+    except OSError as exc:
+        raise RuntimeError(f"No OpenCL loader ({exc}). {OPENCL_HINT}") from exc
     ptr, uint, size, flags = c.c_void_p, c.c_uint, c.c_size_t, c.c_uint64
     signatures = {
         "clGetPlatformIDs": (c.c_int, [uint, ptr, ptr]),
@@ -120,9 +129,7 @@ def _select_device(lib, pci_bdf: str):
             _check(lib.clGetDeviceInfo(device, 0x1001, c.sizeof(vendor), c.byref(vendor), None), "vendor ID")
             if vendor.value == 0x1002 and _pci_bdf(lib, device, Path("/sys/bus/pci/devices")) == pci_bdf:
                 return device
-    raise RuntimeError(
-        f"No AMD OpenCL GPU matches PCI {pci_bdf}. Check the AMD OpenCL ICD or Mesa Rusticl (radeonsi)."
-    )
+    raise RuntimeError(f"No AMD OpenCL GPU matches PCI {pci_bdf}. {OPENCL_HINT}")
 
 
 def _expected(seed: int) -> bytes:
@@ -213,10 +220,13 @@ def check_amd_opencl(pci_bdf: str, seconds: int, *, log: Callable[[str], None] |
     command = [sys.executable, "-m", __name__, pci_bdf, str(seconds), "--parent-pid", str(os.getpid())]
     if log is not None:
         command.append("--diagnostics")
+    env = os.environ.copy()
+    # Mesa ships Rusticl disabled for radeonsi unless asked; a user's own choice wins.
+    env.setdefault("RUSTICL_ENABLE", "radeonsi")
     try:
         result = subprocess.run(
             command,
-            text=True, capture_output=True, timeout=seconds + 30, check=False,
+            text=True, capture_output=True, timeout=seconds + 30, check=False, env=env,
         )
     except subprocess.TimeoutExpired as exc:
         _report_worker(log, exc.stdout, pci_bdf)

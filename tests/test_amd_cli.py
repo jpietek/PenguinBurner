@@ -36,6 +36,7 @@ class Radeon:
             mclk_limit_max_mhz=1060,
         )
         self.requests = []
+        self.daemon = {"version": "0.9.0+amd", "build": "test", "protocol_major": 2, "capabilities": ["amd-offset-scan-v1", "amd-reference-offset-v1"]}
         self.workloads = []
         self.lease_active = False
         self.lease_start = {}
@@ -43,7 +44,7 @@ class Radeon:
     def request(self, req, **_kwargs):
         if req["method"] == "status":
             # Read-only diagnostics header; not part of the scan's request log.
-            return {"version": "0.9.0+amd", "build": "test", "capabilities": ["amd-offset-scan-v1"]}
+            return self.daemon
         self.requests.append(req.copy())
         if req["method"] == "amd_status":
             return {"cards": [self.card.copy()], "lact_active": False}
@@ -94,6 +95,8 @@ def radeon(monkeypatch):
     monkeypatch.setattr(amd, "check_amd_opencl", partial(board.workload, "OpenCL"))
     monkeypatch.setattr(amd, "check_amd_q2rtx", partial(board.workload, "Q2RTX"))
     monkeypatch.setattr(amd, "radeon_vulkan_driver", lambda _pci: "driverName radv, driverInfo Mesa 25.2.1")
+    monkeypatch.setattr(amd, "radeon_workload_checks", lambda _pci: board.checks)
+    board.checks = [(True, "OpenCL: device found"), (True, "Vulkan: radv, ray tracing available")]
     monkeypatch.setattr(
         amd_scan_diagnostics, "_daemon_journal", lambda _since: ["Daemon journal: lease restored"]
     )
@@ -461,3 +464,68 @@ def test_plan_previews_the_calibration_stage_without_writes(rx6600xt, capsys):
     assert run("--amd-plan", PCI, "--amd-skip-calibration") == 0
     assert "Stage 2" not in capsys.readouterr().out
     assert {q["method"] for q in radeon.requests} == {"amd_status"}
+
+
+def test_workload_problems_are_listed_together_before_any_write(radeon, capsys):
+    radeon.checks = [
+        (False, "OpenCL: No AMD OpenCL GPU matches PCI"),
+        (False, "Vulkan: vulkaninfo failed"),
+        (True, "Quake II RTX: downloads on first use"),
+    ]
+    assert run("--amd-plan", PCI) == 0
+    plan = capsys.readouterr().out
+    assert "Problem: OpenCL" in plan and "Problem: Vulkan" in plan and "Ready: Quake II RTX" in plan
+    assert run("--amd-auto-uv", PCI) == 1
+    err = capsys.readouterr().err
+    assert "no GPU setting was changed" in err and "OpenCL" in err and "vulkaninfo" in err
+    assert {q["method"] for q in radeon.requests} == {"amd_status"}
+    assert not radeon.workloads
+
+
+def test_tunable_card_is_chosen_next_to_an_integrated_radeon(radeon, monkeypatch, capsys):
+    igpu = {"pci_bus_id": "0000:0c:00.0", "name": "Radeon 780M", "can_set_offset": False}
+    monkeypatch.setattr(amd, "amd_status", lambda: {"cards": [igpu, radeon.card], "lact_active": False})
+    assert run("--amd-plan") == 0
+    assert PCI in capsys.readouterr().out
+
+
+def test_stale_daemon_is_refused_with_a_reinstall_hint(radeon, capsys):
+    radeon.daemon = {"version": "0.9.0+amd", "protocol_major": 2, "capabilities": []}
+    assert run("--amd-auto-uv", PCI) == 1
+    assert "--install-systemd-service" in capsys.readouterr().err
+    assert {q["method"] for q in radeon.requests} == {"amd_status"}
+
+
+def test_unavailable_stage2_reason_is_shown_in_plan_and_report(radeon, capsys):
+    radeon.card.update(
+        calibration_references_mv=[750, 850, 950, 1050, 1200],
+        can_test_references=False,
+        reference_reason="Firmware reference trials require automatic fan control",
+    )
+    assert run("--amd-plan", PCI) == 0
+    assert "will be skipped: Firmware reference trials require automatic fan control" in capsys.readouterr().out
+    assert run("--amd-auto-uv", PCI) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["calibration"] == {"skipped": "Firmware reference trials require automatic fan control"}
+
+
+def test_stage2_needs_the_new_daemon_capability(rx6600xt, capsys):
+    radeon, calls = rx6600xt
+    radeon.daemon = {**radeon.daemon, "capabilities": ["amd-offset-scan-v1"]}
+    assert run("--amd-auto-uv", PCI) == 0
+    assert "Reinstall the service" in json.loads(capsys.readouterr().out)["calibration"]["skipped"]
+    assert calls == []
+
+
+def test_cancelled_stage2_still_prints_the_verified_global_result(rx6600xt, monkeypatch, capsys):
+    radeon, _ = rx6600xt
+
+    def cancel(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(amd, "calibrate_references", cancel)
+    assert run("--amd-auto-uv", PCI) == 130
+    result = json.loads(capsys.readouterr().out)
+    assert result["verified_offset_mv"] == -10
+    assert result["calibration"] == {"error": "Five-point calibration was cancelled."}
+    radeon.assert_released()

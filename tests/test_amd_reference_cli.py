@@ -31,7 +31,7 @@ def scan(monkeypatch, tmp_path):
 
     def rpc(req, **_kwargs):
         if req["method"] == "status":
-            return {"version": "0.9.0+amd", "build": "test", "capabilities": []}
+            return {"version": "0.9.0+amd", "build": "test", "protocol_major": 2, "capabilities": ["amd-offset-scan-v1", "amd-reference-offset-v1"]}
         requests.append(req.copy())
         six = "voltage_boundaries" in card
         core_key = "sclk_offset_mhz" if six else "sclk_max_mhz"
@@ -92,6 +92,7 @@ def scan(monkeypatch, tmp_path):
         )
 
     monkeypatch.setattr(daemon_client, "daemon_payload_request", rpc)
+    monkeypatch.setattr(amd, "radeon_workload_checks", lambda _pci: [(True, "OpenCL: ok")])
     monkeypatch.setattr(amd_references, "radeon_region_meter", meter)
     monkeypatch.setattr(amd_references, "check_amd_opencl", lambda *_, **_kw: True)
     monkeypatch.setattr(amd_references, "check_amd_q2rtx", lambda *_, **_kw: True)

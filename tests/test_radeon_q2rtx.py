@@ -193,3 +193,37 @@ sys.exit(1)
     assert writes[-1] == -5
     journal, = tmp_path.glob("*.json")
     assert json.loads(journal.read_text()) == {"in_progress_mv": None, "limit_mv": -20 if lost else None}
+
+
+def test_radeon_benchmark_leaves_shutdown_time_after_the_measured_interval(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(
+        radeon_check.subprocess, "run", lambda *_a, **_k: SimpleNamespace(stdout=device(0, 1))
+    )
+    monkeypatch.setattr(radeon_check, "_managed_assets_ready", lambda: True)
+
+    def capture(config):
+        seen["timeout"] = config.single_pass_timeout_s
+        raise StabilityTestError("stop")
+
+    monkeypatch.setattr(radeon_check, "run_q2rtx_stability_test", capture)
+    with pytest.raises(StabilityTestError):
+        radeon_check.benchmark_amd_q2rtx(BDF, 120)
+    # The 120 s final check must not time out at exactly its own duration.
+    assert seen["timeout"] >= 180
+
+
+def test_vulkan_check_needs_vulkaninfo_and_ray_tracing(monkeypatch):
+    def missing():
+        raise FileNotFoundError("vulkaninfo")
+
+    monkeypatch.setattr(radeon_check, "_vulkaninfo", missing)
+    passed, line = radeon_check.radeon_vulkan_check(BDF)
+    assert not passed and "vulkan-tools" in line
+    reports = [device(0, 1)]
+    monkeypatch.setattr(radeon_check, "_vulkaninfo", lambda: reports[-1])
+    passed, line = radeon_check.radeon_vulkan_check(BDF)
+    assert not passed and "ray tracing" in line
+    reports.append(reports[0] + "\nDevice Extensions: count = 1\n\tVK_KHR_ray_query : extension revision 1\n")
+    passed, line = radeon_check.radeon_vulkan_check(BDF)
+    assert passed and "ray tracing available" in line

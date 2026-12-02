@@ -612,6 +612,9 @@ class RadeonScanDialog(W.QDialog):
                         "\nThen hold the verified offset and fine-tune five calibration points at the original"
                         " core ceiling: up to about 102 more minutes of OpenCL and Quake II RTX."
                     )
+                elif card.get("calibration_references_mv") and not record.chained:
+                    reason = card.get("reference_reason") or "unavailable on this card right now"
+                    plan += f"\nFive-point calibration will be skipped: {reason}"
                 plan += " The scan restores the starting settings."
                 self.plan_valid = True
             except (RuntimeError, ValueError, OSError) as exc:

@@ -9,7 +9,11 @@ from uuid import UUID
 from common.subprocess_locale import stable_subprocess_env
 from stability.amd_opencl import AmdWorkloadInterrupted, normalize_pci_bdf
 from stability.q2rtx.assets import resolve_q2rtx_executable
-from stability.q2rtx.constants import DEFAULT_LOG_DIR, Q2RTX_REQUIRED_DATA_FILES
+from stability.q2rtx.constants import (
+    DEFAULT_LOG_DIR,
+    DEFAULT_SINGLE_PASS_TIMEOUT_S,
+    Q2RTX_REQUIRED_DATA_FILES,
+)
 from stability.q2rtx.gpu_binding import radeon_vulkan_env
 from stability.q2rtx.install import install_latest_q2rtx
 from stability.q2rtx.models import (
@@ -44,16 +48,41 @@ def vulkan_driver(report: str, target_bdf: str) -> str | None:
     return None
 
 
+def _vulkaninfo() -> str:
+    return subprocess.run(
+        ["vulkaninfo", "--text"], check=True, capture_output=True, text=True, errors="replace",
+        env=radeon_vulkan_env(stable_subprocess_env()), timeout=30,
+    ).stdout
+
+
 def radeon_vulkan_driver(pci_bdf: str) -> str:
     """Best-effort driver summary for scan diagnostics; never raises."""
     try:
-        report = subprocess.run(
-            ["vulkaninfo", "--text"], check=True, capture_output=True, text=True, errors="replace",
-            env=radeon_vulkan_env(stable_subprocess_env()), timeout=30,
-        )
+        report = _vulkaninfo()
     except (OSError, subprocess.SubprocessError) as exc:
         return f"unavailable ({exc})"
-    return vulkan_driver(report.stdout, normalize_pci_bdf(pci_bdf)) or "no Vulkan device at this PCI address"
+    return vulkan_driver(report, normalize_pci_bdf(pci_bdf)) or "no Vulkan device at this PCI address"
+
+
+def radeon_vulkan_check(pci_bdf: str) -> tuple[bool, str]:
+    """Read-only: the Q2RTX check needs vulkaninfo, a unique device UUID and ray tracing."""
+    bdf = normalize_pci_bdf(pci_bdf)
+    try:
+        report = _vulkaninfo()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"Vulkan: vulkaninfo failed ({exc}). Install vulkan-tools and the Mesa Vulkan driver."
+    try:
+        _vulkan_uuid(report, bdf)
+    except StabilityTestError as exc:
+        return False, f"Vulkan: {exc}"
+    device = next((d for d in _devices(report) if _pci_address(d) == bdf), "")
+    if not re.search(r"\bVK_KHR_ray_(?:query|tracing_pipeline)\b", device):
+        return False, "Vulkan: the driver exposes no ray tracing for this card. Update Mesa (RADV)."
+    return True, f"Vulkan: {vulkan_driver(report, bdf) or 'device found'}, ray tracing available"
+
+
+def q2rtx_assets_ready() -> bool:
+    return _managed_assets_ready()
 
 
 def _vulkan_uuid(report: str, target_bdf: str) -> str:
@@ -107,12 +136,16 @@ def benchmark_amd_q2rtx(
         raise StabilityTestError(f"Q2RTX PCI identification requires working vulkaninfo (vulkan-tools): {exc}") from exc
     uuid_hex = _vulkan_uuid(report.stdout, bdf)
     if not _managed_assets_ready():
+        message = "Downloading the managed Quake II RTX benchmark (first use; needs network access)"
+        (log or (lambda text: print(text, file=sys.stderr, flush=True)))(message)
         install_latest_q2rtx(show_progress=False, clear_logs=False)
         if not _managed_assets_ready():
             raise StabilityTestError("Managed Q2RTX lacks the UUID-capable renderer or required game data")
     result = run_q2rtx_stability_test(Q2RTXStabilityConfig(
         vulkan_device_uuid=uuid_hex, duration_s=seconds, width=1920, height=1080,
         log_dir=DEFAULT_LOG_DIR / f"radeon-{bdf}", progress_callback=progress,
+        # The clock runs from the first measured frame; leave time for shutdown.
+        single_pass_timeout_s=max(DEFAULT_SINGLE_PASS_TIMEOUT_S, seconds + 60.0),
     ))
     if result.pinned_device_lost_during_measurement:
         raise AmdWorkloadInterrupted(f"Q2RTX lost the selected Radeon {bdf} during measured rendering. See {result.log_path}")

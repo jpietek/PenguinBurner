@@ -156,7 +156,7 @@ pub fn status(device: &Path, id: &str, od: &Overdrive, lact: bool) -> Status {
             status.voltage_boundaries = Some(rows);
             status.clock = clk;
             if lact {
-                status.boundary_reason = Some("LACT is managing GPU tuning.".into());
+                status.boundary_reason = Some(super::LACT_REASON.into());
             } else if let Err(e) = fs::OpenOptions::new().write(true).open(device.join(NODE)) {
                 status.boundary_reason = Some(e.to_string());
             } else {

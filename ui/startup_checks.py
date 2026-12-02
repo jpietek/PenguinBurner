@@ -27,6 +27,15 @@ def nvidia_driver_present() -> bool:
     return Path("/dev/nvidia0").exists() or Path("/dev/nvidiactl").exists()
 
 
+def radeon_driver_present() -> bool:
+    """An amdgpu-bound PCI device, which the experimental Radeon Auto UV can tune."""
+    driver = Path("/sys/bus/pci/drivers/amdgpu")
+    try:
+        return driver.exists() and any(entry.name.count(":") == 2 for entry in driver.iterdir())
+    except OSError:
+        return False
+
+
 def running_daemon_needs_update() -> bool:
     """True only when a daemon is running and its protocol or release differs
     from this application. A new user with no daemon installed is left
@@ -55,7 +64,7 @@ def run_startup_checks(
 ) -> None:
     """Warn when no NVIDIA GPU is usable, then offer to update a running
     daemon from another incompatible release."""
-    if not nvidia_driver_present():
+    if not nvidia_driver_present() and not radeon_driver_present():
         # An unsupported box gets a plain explanation up front instead of a
         # cryptic scan failure after a pointless root-service install.
         QtWidgets.QMessageBox.warning(parent, NO_NVIDIA_TITLE, NO_NVIDIA_TEXT)

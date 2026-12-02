@@ -53,6 +53,9 @@ pub struct Controls {
     min_core: i32,
     mode: String,
     profile: u32,
+    // The active profile's name, to refuse a CUSTOM profile that a reset cannot restore.
+    #[serde(default)]
+    profile_name: String,
     fan: u32,
     cap: Option<u64>,
     default_cap: u64,
@@ -97,6 +100,13 @@ impl Controls {
                 .next()
                 .context("Missing power profile index")?
                 .parse()?,
+            profile_name: active
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("")
+                .trim_end_matches(':')
+                .trim_end_matches('*')
+                .to_owned(),
             fan: read_trimmed(&hw.join("pwm1_enable"))?.parse()?,
             cap: read_trimmed(&hw.join("power1_cap"))
                 .ok()
@@ -122,10 +132,30 @@ impl Controls {
             self.features & (1 << 1) != 0,
             "Firmware reference trials require active Navi 23 GFX clock DPM"
         );
+        // Each requirement names the control a tester has to reset.
         ensure!(
-            self.mode == "auto" && self.profile == 0 && self.fan == 2
-                && self.default_cap > 0 && self.cap == Some(self.default_cap) && self.clocks.offset_mv == 0,
-            "Firmware reference trials require automatic performance and fan control, the default power profile and power cap, and a zero voltage offset"
+            self.mode == "auto",
+            "Five-point calibration needs the automatic performance level (currently {})",
+            self.mode
+        );
+        // Any built-in profile is restored by index after a table reset; newer
+        // kernels can default a discrete card to 3D_FULL_SCREEN rather than BOOTUP_DEFAULT.
+        ensure!(
+            !self.profile_name.contains("CUSTOM"),
+            "Five-point calibration needs a built-in power profile; a CUSTOM profile cannot be restored after the table reset"
+        );
+        ensure!(
+            self.fan == 2,
+            "Five-point calibration needs automatic fan control; close fan-curve tools such as CoreCtrl or LACT"
+        );
+        ensure!(
+            self.default_cap > 0 && self.cap == Some(self.default_cap),
+            "Five-point calibration needs the default power cap"
+        );
+        ensure!(
+            self.clocks.offset_mv == 0,
+            "Five-point calibration starts from a 0 mV voltage offset (currently {} mV)",
+            self.clocks.offset_mv
         );
         Ok(())
     }
@@ -778,6 +808,31 @@ pub(crate) mod tests {
         assert_eq!(fs::read_to_string(d.join("staged_core")).unwrap(), "2491");
         assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
         assert!(!trial.pending_recovery());
+    }
+
+    #[test]
+    fn eligibility_accepts_built_in_profiles_and_names_the_blocking_control() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        fixture(d);
+        let profiles = d.join("pp_power_profile_mode");
+        fs::write(
+            &profiles,
+            "PROFILE_INDEX(NAME)\n 0 BOOTUP_DEFAULT :\n 1 3D_FULL_SCREEN*:",
+        )
+        .unwrap();
+        Trial::acquire(d, Q2, None).unwrap();
+        fs::write(
+            &profiles,
+            "PROFILE_INDEX(NAME)\n 0 BOOTUP_DEFAULT :\n 6 CUSTOM*:",
+        )
+        .unwrap();
+        let error = Trial::acquire(d, Q2, None).err().unwrap().to_string();
+        assert!(error.contains("built-in power profile"), "{error}");
+        fs::write(&profiles, "PROFILE_INDEX(NAME)\n 0 BOOTUP_DEFAULT*:").unwrap();
+        fs::write(d.join("hwmon/hwmon0/pwm1_enable"), "1").unwrap();
+        let error = Trial::acquire(d, Q2, None).err().unwrap().to_string();
+        assert!(error.contains("automatic fan control"), "{error}");
     }
 
     #[test]
