@@ -7,6 +7,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const REF_START: usize = 0x382;
+/// Deepest trial per reference, in 6.25 mV steps (25 quarter-mV table units).
+pub const MAX_STEPS: u8 = 4;
 pub type References = [u16; 5];
 
 pub fn decode(table: &[u8]) -> Option<References> {
@@ -430,8 +432,8 @@ impl Trial {
         let original_refs = self.original_references();
         for (i, step) in steps.into_iter().enumerate() {
             ensure!(
-                step <= 2,
-                "Each reference allows 0, 1 or 2 steps of 6.25 mV"
+                step <= MAX_STEPS,
+                "Each reference allows 0 to {MAX_STEPS} steps of 6.25 mV"
             );
             let q2 = original_refs[i]
                 .checked_sub(25 * u16::from(step))
@@ -616,6 +618,20 @@ pub(crate) mod tests {
         assert_eq!(fs::read_to_string(d.join("staged_core")).unwrap(), "2491");
         assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
         assert!(!trial.pending_recovery());
+    }
+
+    #[test]
+    fn reference_steps_stop_at_the_trial_cap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let original = fixture(d);
+        let mut trial = Trial::acquire(d, Q2, None).unwrap();
+        assert!(trial.set(d, Q2, [0, MAX_STEPS + 1, 0, 0, 0], None).is_err());
+        assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
+        let refs = trial.set(d, Q2, [0, MAX_STEPS, 0, 0, 0], None).unwrap();
+        assert_eq!(refs[1], Q2[1] - 25 * u16::from(MAX_STEPS));
+        trial.restore(d, false).unwrap();
+        assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
     }
 
     #[test]

@@ -92,11 +92,12 @@ def test_combination_measured_in_full_and_unvisited_points_remain_at_stock(tmp_p
     assert performance["steps_down"] == AB
     assert all(not any(steps[2:]) for steps in scan.applied)
     assert scan.steps == STOCK
+    # Covered references descend to the 25 mV cap; only the best probe per
+    # reference is confirmed at full length.
     assert [s for s, d in scan.measured if d == 4 and any(s)] == [
-        A,
-        B,
-        (2, 0, 0, 0, 0),
-        (0, 2, 0, 0, 0),
+        tuple(depth if n == i else 0 for n in range(5))
+        for depth in range(1, 5)
+        for i in range(2)
     ]
     assert scan.measured[0] == scan.measured[-1] == (STOCK, 10)
     assert json.loads(scan.journal.read_text())["pending_q2"] is None
@@ -550,7 +551,7 @@ def test_clock_closing_control_revokes_apparent_gain(tmp_path):
     )
 
 
-def test_two_probe_dose_response_keeps_input_and_observed_rail_changes_separate(
+def test_dose_response_keeps_input_and_observed_rail_changes_separate(
     tmp_path,
 ):
     scan = Scan(tmp_path)
@@ -568,13 +569,41 @@ def test_two_probe_dose_response_keeps_input_and_observed_rail_changes_separate(
     assert result["measured_profiles"]["efficiency"]["steps_down"] == AB
     first, second, uncovered, *_ = result["reference_dose_response"]
     assert first["original_reference_input_mv"] == 750
-    assert first["status"] == "both depths measured at matched clocks"
-    assert [r["reference_input_change_mv"] for r in first["probes"]] == [-6.25, -12.5]
-    assert [r["matched_vddgfx_change_mv"] for r in first["probes"]] == [-6, -2]
-    assert first["second_step_vddgfx_change_mv"] == 4
-    assert second["status"] == "insufficient matched coverage"
-    assert [r["matched_vddgfx_change_mv"] for r in second["probes"]] == [-8, None]
-    assert second["second_step_vddgfx_change_mv"] is None
+    assert first["status"] == "4 of 4 depths measured at matched clocks"
+    assert [r["reference_input_change_mv"] for r in first["probes"]] == [
+        -6.25,
+        -12.5,
+        -18.75,
+        -25,
+    ]
+    assert [r["matched_vddgfx_change_mv"] for r in first["probes"]] == [-6, -2, -2, -2]
+    # The rail barely follows deeper inputs: 0.13 mV per reference mV.
+    assert first["rail_mv_per_reference_mv"] == 0.13
+    # A depth at a different mean clock is left out of the fit.
+    assert second["status"] == "3 of 4 depths measured at matched clocks"
+    assert [r["matched_vddgfx_change_mv"] for r in second["probes"]] == [
+        -8,
+        None,
+        -24,
+        -32,
+    ]
+    assert second["rail_mv_per_reference_mv"] == 1.28
+    assert uncovered["status"] == "insufficient matched coverage"
+    assert uncovered["rail_mv_per_reference_mv"] is None
     assert uncovered["stock_sample_count"] == 0
     assert all(r["matched_vddgfx_change_mv"] is None for r in uncovered["probes"])
-    assert all(max(steps) <= 2 for steps in scan.applied)
+    assert all(max(steps) <= 4 for steps in scan.applied)
+
+
+def test_only_the_best_qualifying_depth_per_reference_is_confirmed(tmp_path):
+    scan = Scan(tmp_path)
+    deeper = (2, 0, 0, 0, 0)
+
+    def better_when_deeper(steps, seconds, row):
+        return {**row, "avg_power_w": 80} if steps == deeper else row
+
+    scan.adjust = better_when_deeper
+    scan.run()
+    confirmed = [s for s, d in scan.measured if d == 10 and any(s)]
+    assert deeper in confirmed
+    assert A not in confirmed

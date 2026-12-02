@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use crate::gpu::amdgpu::{self, ControlChanged, PendingPowerCap, ScanSettings, DRIVER};
 
 use crate::gpu::amdgpu::boundaries::{self, State as BoundaryState};
-use crate::gpu::amdgpu::references::{References, Trial};
+use crate::gpu::amdgpu::references::{References, Trial, MAX_STEPS};
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 struct Scalar {
@@ -754,8 +754,8 @@ fn execute(
             "Firmware reference trials require exclusive temporary control; stop LACT first"
         );
         ensure!(
-            steps_down.iter().all(|step| *step <= 2),
-            "Firmware reference steps must each be 0..2"
+            steps_down.iter().all(|step| *step <= MAX_STEPS),
+            "Firmware reference steps exceed the trial cap"
         );
         ensure!(
             expected_sclk_max_mhz.is_some() == target_sclk_max_mhz.is_some(),

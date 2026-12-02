@@ -20,6 +20,8 @@ _METRICS = {"efficiency": "fps_per_w", "performance": "avg_fps"}
 
 _STOCK = (0, 0, 0, 0, 0)
 _STEP_Q2 = 25  # Table units are quarter-mV.
+_MAX_STEPS = 4  # Deepest probe, 25 mV; the daemon enforces the same cap.
+_DEPTHS = range(1, _MAX_STEPS + 1)
 _MIN_SAMPLES = 3
 # SMU11 reports SVI2 VDDGFX in 6.25 mV VID increments, truncated to integer mV.
 _MIN_VDDGFX_DROP_MV = 6
@@ -202,11 +204,12 @@ def _rejection(row: dict, stock: dict, objective: str) -> str | None:
 
 def describe_reference_scan() -> str:
     return (
-        "Test five factory voltage references individually at 6.25 and 12.5 mV below their starting values. "
+        f"Test five factory voltage references individually in 6.25 mV steps down to {_MAX_STEPS * _STEP_Q2 / 4:g} mV below their starting values, "
+        "stopping a reference at its first failure. "
         "Each change temporarily uploads the board’s power table and reinitializes GPU power management. "
-        "OpenCL and Q2RTX run for 60 s each per probe and 120 s each for full confirmation "
-        "(about 14–82 minutes of workloads, plus startup and restoration). "
-        "The report compares the measured GPU rail response at both reference inputs. "
+        "OpenCL and Q2RTX run for 60 s each per probe and 120 s each for full confirmation of the best probe per reference "
+        "(about 14–102 minutes of workloads, plus startup and restoration). "
+        "The report compares the measured GPU rail response at each reference input. "
         "Efficiency needs at least 6 mV lower measured mean VDDGFX in each changed region "
         "at mean clocks within 1% of stock. Confirm combinations, rank Efficiency by FPS/W and Performance by FPS, "
         "and restore the starting table between trials and on exit."
@@ -280,7 +283,7 @@ def _dose_response(stock: dict, rows: list[dict]) -> list[dict]:
     responses = []
     for i, control in enumerate(stock["regions"]):
         observations = []
-        for depth in (1, 2):
+        for depth in _DEPTHS:
             steps = tuple(depth if n == i else 0 for n in range(5))
             trial = single.get(steps, {})
             region = trial["regions"][i] if trial.get("outcome") == "passed" else {}
@@ -304,12 +307,17 @@ def _dose_response(stock: dict, rows: list[dict]) -> list[dict]:
                     else None,
                 }
             )
-        first, second = observations
-        both = (
-            first["matched_vddgfx_change_mv"] is not None
-            and second["matched_vddgfx_change_mv"] is not None
-            and abs(second["mean_clock_mhz"] - first["mean_clock_mhz"])
-            <= first["mean_clock_mhz"] * _MAX_MATCHED_CLOCK_DELTA
+        matched = [
+            (o["reference_input_change_mv"], o["matched_vddgfx_change_mv"])
+            for o in observations
+            if o["matched_vddgfx_change_mv"] is not None
+        ]
+        # Least-squares slope through stock: 1.0 means the rail follows the
+        # reference input mV for mV, 0 means the firmware ignores the edit.
+        tracking = (
+            round(sum(x * y for x, y in matched) / sum(x * x for x, _ in matched), 2)
+            if len(matched) >= 2
+            else None
         )
         responses.append(
             {
@@ -319,13 +327,10 @@ def _dose_response(stock: dict, rows: list[dict]) -> list[dict]:
                 "stock_mean_vddgfx_mv": control["avg_voltage_mv"],
                 "stock_mean_clock_mhz": control["avg_clock_mhz"],
                 "probes": observations,
-                "status": "both depths measured at matched clocks"
-                if both
+                "status": f"{len(matched)} of {_MAX_STEPS} depths measured at matched clocks"
+                if tracking is not None
                 else "insufficient matched coverage",
-                "second_step_vddgfx_change_mv": second["mean_vddgfx_mv"]
-                - first["mean_vddgfx_mv"]
-                if both
-                else None,
+                "rail_mv_per_reference_mv": tracking,
             }
         )
     return responses
@@ -414,7 +419,6 @@ def run_reference_scan(
     full_stock = baseline(final_seconds, "Full stock baseline")
     short_stock = baseline(probe_seconds, "Probe stock baseline")
     _drift(full_stock, short_stock)
-    proposals: list[tuple[int, ...]] = []
     covered = {
         i
         for i in range(5)
@@ -426,7 +430,8 @@ def run_reference_scan(
     }
     for i in sorted(set(range(5)) - covered):
         log(f"Reference {i + 1} stays at baseline: fewer than three stock samples")
-    for depth in (1, 2):
+    best: dict[tuple[int, str], dict] = {}
+    for depth in _DEPTHS:
         for i in sorted(covered):
             steps = tuple(depth if n == i else 0 for n in range(5))
             candidate = trial(steps, probe_seconds, "Single-reference probe")
@@ -440,15 +445,20 @@ def run_reference_scan(
                 )
                 continue
             objectives = set()
-            for obj in _METRICS:
+            for obj, metric in _METRICS.items():
                 reason = _rejection(candidate, short_stock, obj)
                 if reason:
                     log(f"Probe {steps} rejected for {obj}: {reason}")
                 else:
                     objectives.add(obj)
-            if objectives:
-                proposals.append(steps)
+                    if (i, obj) not in best or candidate[metric] > best[i, obj][metric]:
+                        best[i, obj] = candidate
             log(f"Probe {steps}: {'/'.join(sorted(objectives)) or 'no ranking gain'}")
+    # Confirm only the best probe per reference and objective; deeper probes
+    # still feed the dose response without doubling the full-length runs.
+    proposals: list[tuple[int, ...]] = sorted(
+        {r["steps_down"] for r in best.values()}, key=lambda x: (sum(x), x)
+    )
 
     confirm_stock = baseline(final_seconds, "Pre-confirmation stock baseline")
     # Drift after the probes voids the ranking but not the recorded trials or
@@ -556,7 +566,7 @@ def run_reference_clock_scan(
         or not isinstance(efficiency.get("voltage_regions"), list)
         or not isinstance(raw_steps, (list, tuple))
         or len(raw_steps) != 5
-        or not all(type(s) is int and 0 <= s <= 2 for s in raw_steps)
+        or not all(type(s) is int and 0 <= s <= _MAX_STEPS for s in raw_steps)
     ):
         raise ValueError(
             "Core scan requires a verified five-reference Efficiency result"
