@@ -464,7 +464,10 @@ impl Trial {
             expected == self.owned_offset,
             "Missing or stale expected reference trial voltage offset"
         );
-        ensure!(target <= 0, "Reference trials only hold an undervolt offset");
+        ensure!(
+            target <= 0,
+            "Reference trials only hold an undervolt offset"
+        );
         self.set_offset(device, target)
     }
 
