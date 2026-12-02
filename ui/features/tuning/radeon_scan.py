@@ -637,7 +637,7 @@ class RadeonScanDialog(W.QDialog):
                 if record.chained and record.fine_tune:
                     plan += (
                         "\nThen hold the verified offset and fine-tune five calibration points at the original"
-                        " core ceiling: up to about 102 more minutes of OpenCL and Quake II RTX."
+                        " core ceiling: often 15–30 more minutes, up to about an hour. Uncheck to skip."
                     )
                 elif card.get("calibration_references_mv") and not record.chained:
                     reason = card.get("reference_reason") or "unavailable on this card right now"

@@ -26,6 +26,10 @@ _MIN_SAMPLES = 3
 # SMU11 reports SVI2 VDDGFX in 6.25 mV VID increments, truncated to integer mV.
 _MIN_VDDGFX_DROP_MV = 6
 _MAX_MATCHED_CLOCK_DELTA = 0.01
+# After two depths (12.5 mV of input), a rail that moved less than this is not
+# following the reference; deeper probes would only spend time.
+_NO_RESPONSE_DEPTH = 2
+_NO_RESPONSE_MV = 3
 
 
 def _references(values: object) -> tuple[int, ...]:
@@ -124,16 +128,23 @@ def _require_measurement(row: dict, references: tuple[int, ...], seconds: int) -
 
 
 def _measure_trial(
-    measure: Callable[[int], dict], original: tuple[int, ...], seconds: int
+    measure: Callable[..., dict],
+    original: tuple[int, ...],
+    seconds: int,
+    *,
+    stability: bool = True,
 ) -> dict:
-    row = measure(seconds)
+    # Stock baselines are measurement controls: the starting settings already
+    # passed OpenCL (in the global stage or the preflight), so they skip it.
+    row = measure(seconds) if stability else measure(seconds, opencl=False)
     if not isinstance(row, dict):
         raise TypeError("Missing workload results")
-    if row.get("opencl_passed") is False or (
-        row.get("opencl_passed") is True and row.get("q2rtx_passed") is False
+    opencl_ok = row.get("opencl_passed") is True or not stability
+    if (stability and row.get("opencl_passed") is False) or (
+        opencl_ok and row.get("q2rtx_passed") is False
     ):
         return {**row, "outcome": "workload failed"}
-    if row.get("opencl_passed") is not True or row.get("q2rtx_passed") is not True:
+    if not opencl_ok or row.get("q2rtx_passed") is not True:
         raise RuntimeError("Missing explicit OpenCL and Q2RTX passes")
     _require_measurement(row, original, seconds)
     return {
@@ -205,10 +216,12 @@ def _rejection(row: dict, stock: dict, objective: str) -> str | None:
 def describe_reference_scan() -> str:
     return (
         f"Test five factory voltage references individually in 6.25 mV steps down to {_MAX_STEPS * _STEP_Q2 / 4:g} mV below their starting values, "
-        "stopping a reference at its first failure and selecting it at least one step above its deepest pass. "
+        "stopping a reference at its first failure, or after two steps when the measured rail does not follow, "
+        "and selecting it at least one step above its deepest pass. "
         "Each change temporarily uploads the board’s power table and reinitializes GPU power management. "
-        "OpenCL and Q2RTX run for 60 s each per probe and 120 s each for full confirmation of the best probe per reference "
-        "(about 14–102 minutes of workloads, plus startup and restoration). "
+        "Each probe runs 30 s of OpenCL and 60 s of Q2RTX; the best Efficiency probe per reference gets 120 s of each, "
+        "and stock baselines measure Q2RTX only "
+        "(about 3–65 minutes of workloads, often 15–30, plus startup and restoration). "
         "The report compares the measured GPU rail response at each reference input. "
         "Efficiency needs at least 6 mV lower measured mean VDDGFX in each changed region "
         "at mean clocks within 1% of stock. Confirm combinations, rank Efficiency by FPS/W and Performance by FPS, "
@@ -273,6 +286,17 @@ def _profile(row: dict, stock: dict) -> dict:
         "voltage_regions": comparisons,
         "stock_fallback": row["steps_down"] == _STOCK,
     }
+
+
+def _rail_change(candidate: dict, stock: dict, index: int) -> float | None:
+    """Measured mean VDDGFX change in one region at matched clocks, or None."""
+    trial, control = candidate["regions"][index], stock["regions"][index]
+    if min(trial.get("sample_count", 0), control.get("sample_count", 0)) < _MIN_SAMPLES:
+        return None
+    clock, base = trial.get("avg_clock_mhz"), control.get("avg_clock_mhz")
+    if not clock or not base or abs(clock - base) > base * _MAX_MATCHED_CLOCK_DELTA:
+        return None
+    return trial["avg_voltage_mv"] - control["avg_voltage_mv"]
 
 
 def _dose_response(stock: dict, rows: list[dict]) -> list[dict]:
@@ -359,7 +383,9 @@ def run_reference_scan(
     journal = _ReferenceJournal(journal_path, original)
     rows: list[dict] = []
 
-    def trial(steps: tuple[int, ...], seconds: int, stage: str) -> dict | None:
+    def trial(
+        steps: tuple[int, ...], seconds: int, stage: str, *, stability: bool = True
+    ) -> dict | None:
         raw = tuple(v - s * _STEP_Q2 for v, s in zip(original, steps, strict=True))
         if min(raw) <= 0 or any(a >= b for a, b in pairwise(raw)):
             log(
@@ -385,7 +411,10 @@ def run_reference_scan(
         try:
             try:
                 set_steps(steps)
-                row = {**_measure_trial(measure, original, seconds), **row}
+                row = {
+                    **_measure_trial(measure, original, seconds, stability=stability),
+                    **row,
+                }
                 if row["outcome"] == "workload failed":
                     if steps != _STOCK:
                         journal.blocked.add(raw)
@@ -410,7 +439,7 @@ def run_reference_scan(
         return row if row["outcome"] == "passed" else None
 
     def baseline(seconds: int, stage: str) -> dict:
-        row = trial(_STOCK, seconds, stage)
+        row = trial(_STOCK, seconds, stage, stability=False)
         if row is None:
             raise RuntimeError(
                 "The original reference voltages failed workload validation"
@@ -456,6 +485,13 @@ def run_reference_scan(
                     objectives.add(obj)
                     qualified.setdefault((i, obj), []).append(candidate)
             log(f"Probe {steps}: {'/'.join(sorted(objectives)) or 'no ranking gain'}")
+            change = _rail_change(candidate, short_stock, i)
+            if depth >= _NO_RESPONSE_DEPTH and change is not None and change > -_NO_RESPONSE_MV:
+                covered.discard(i)
+                log(
+                    f"Reference {i + 1}: the rail moved {change:+.1f} mV after "
+                    f"{depth * _STEP_Q2 / 4:g} mV of input; stopping, the firmware is not following it"
+                )
     # Like the global scan's back-off, keep one step above the deepest pass:
     # the edge itself passed only a 60 s probe. Confirm only the best remaining
     # probe per reference and objective; all probes still feed the dose response.
@@ -470,17 +506,24 @@ def run_reference_scan(
                 f"Reference {i + 1} keeps its starting value for {obj}: no gain at least one "
                 f"step above the deepest pass of {deepest_pass[i] * _STEP_Q2 / 4:g} mV"
             )
+    # This stage is an efficiency micro-tune: only Efficiency winners earn the
+    # full-length runs, and Performance is ranked from the same confirmations.
     proposals: list[tuple[int, ...]] = sorted(
-        {r["steps_down"] for r in best.values()}, key=lambda x: (sum(x), x)
+        {r["steps_down"] for (_, obj), r in best.items() if obj == "efficiency"},
+        key=lambda x: (sum(x), x),
     )
-
-    confirm_stock = baseline(final_seconds, "Pre-confirmation stock baseline")
-    # Drift after the probes voids the ranking but not the recorded trials or
-    # the dose response, which are the purpose of this experiment.
-    drift = _drift_reason(full_stock, confirm_stock)
-    if drift:
-        log(f"{drift}; skipping confirmations and keeping the starting table")
-        proposals = []
+    drift = None
+    if proposals:
+        confirm_stock = baseline(final_seconds, "Pre-confirmation stock baseline")
+        # Drift after the probes voids the ranking but not the recorded trials or
+        # the dose response, which are the purpose of this experiment.
+        drift = _drift_reason(full_stock, confirm_stock)
+        if drift:
+            log(f"{drift}; skipping confirmations and keeping the starting table")
+            proposals = []
+    else:
+        log("No probe qualified for Efficiency; skipping the confirmation baselines")
+        confirm_stock = full_stock
     confirmed: dict[str, list[dict]] = {obj: [] for obj in _METRICS}
 
     def confirm(steps: tuple[int, ...], stage: str) -> None:
@@ -514,10 +557,13 @@ def run_reference_scan(
             combinations.add(vector)
     for steps in sorted(combinations, key=lambda x: (sum(x), x)):
         confirm(steps, "Full combined-reference confirmation")
+    confirmed_any = any(confirmed.values())
     closing = (
-        confirm_stock if drift else baseline(final_seconds, "Final stock baseline")
+        baseline(final_seconds, "Final stock baseline")
+        if confirmed_any and not drift
+        else confirm_stock
     )
-    if not drift:
+    if confirmed_any and not drift:
         drift = _drift_reason(full_stock, closing) or _drift_reason(
             confirm_stock, closing
         )

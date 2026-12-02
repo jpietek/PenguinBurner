@@ -27,6 +27,10 @@ from stability.amd_opencl import AmdWorkloadInterrupted, check_amd_opencl
 from stability.q2rtx.radeon import benchmark_amd_q2rtx, check_amd_q2rtx
 
 
+_FULL_CHECK_S = 120
+_PROBE_OPENCL_S = 30
+
+
 def run_reference_command(
     card: dict[str, Any],
     diag: AmdScanDiagnostics | None,
@@ -214,17 +218,18 @@ def calibrate_references(
         expected = target
         verify()
 
-    def measure(seconds):
+    def measure(seconds, opencl=True):
         verify()
-        diag.log(f"OpenCL {pci} starting {seconds}s at {expected} {units}")
-        if not check_amd_opencl(pci, seconds, log=diag.log):
+        if opencl:
+            # Probes are screens; the 120 s confirmations keep full-length OpenCL.
+            opencl_seconds = seconds if seconds >= _FULL_CHECK_S else min(seconds, _PROBE_OPENCL_S)
+            diag.log(f"OpenCL {pci} starting {opencl_seconds}s at {expected} {units}")
+            if not check_amd_opencl(pci, opencl_seconds, log=diag.log):
+                verify()
+                diag.log("OpenCL reported a compute mismatch.")
+                return {"opencl_passed": False}
             verify()
-            diag.log("OpenCL reported a compute mismatch.")
-            return {"opencl_passed": False}
-        verify()
-        diag.log(
-            f"OpenCL passed. Q2RTX {pci} starting {seconds}s at {expected} {units}"
-        )
+        diag.log(f"Q2RTX {pci} starting {seconds}s at {expected} {units}")
         with radeon_region_meter(pci, None if six else references, log=diag.log) as meter:
             try:
                 summary = benchmark_amd_q2rtx(pci, seconds, log=diag.log, progress=meter.progress)
@@ -232,13 +237,14 @@ def calibrate_references(
                 # The renderer reported device loss after UUID pinning and measured frames.
                 diag.log(str(err))
                 verify()
-                return {"opencl_passed": True, "q2rtx_passed": False, "reason": str(err)}
+                return {"opencl_passed": opencl or None, "q2rtx_passed": False, "reason": str(err)}
         verify()
         return {
             **meter.result(summary.fps_avg, summary.measured_s),
             "q2rtx_fps_min": summary.fps_min,
             "q2rtx_fps_max": summary.fps_max,
-            "opencl_passed": True,
+            # None marks a measurement-only stock baseline without OpenCL.
+            "opencl_passed": opencl or None,
             "q2rtx_passed": True,
         }
 

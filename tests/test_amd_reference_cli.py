@@ -143,6 +143,8 @@ def test_reference_cli_verifies_the_pinned_table_and_always_releases(
         assert state["values"][3] == 4175
         row = measure(60)
         assert row["opencl_passed"] and row["q2rtx_passed"] and row["measured"]
+        stock = measure(60, opencl=False)
+        assert stock["opencl_passed"] is None and stock["q2rtx_passed"]
         if fail:
             raise RuntimeError("device lost")
         return {"measured_profiles": {}, "region_trials": []}
@@ -226,7 +228,8 @@ def test_six_zone_preserves_nonuniform_offsets_and_optional_signed_clock(
     opts = ["--amd-core-boost-mhz", str(boost)] if boost else []
     assert amd.dispatch_amd(["--amd-auto-uv", BDF, "--amd-profile", "six-zone", *opts]) == 0
     result = json.loads(capsys.readouterr().out)
-    assert checks == [("opencl", 0), ("opencl", 60), ("q2rtx", 60)]
+    # A 60 s probe screens with 30 s of OpenCL; full-length checks keep both at 120 s.
+    assert checks == [("opencl", 0), ("opencl", 30), ("q2rtx", 60)]
     assert result["restored_offsets_mv"] == list(OFFSETS)
     assert result["restored_curve_core_mhz"] == (-25 if boost else None)
     assert not state["leased"] and card["sclk_offset_mhz"] == -25 and state["offsets"] == OFFSETS

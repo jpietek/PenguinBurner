@@ -33,7 +33,7 @@ class Scan:
         self.steps = steps
         self.applied.append(steps)
 
-    def measure(self, seconds):
+    def measure(self, seconds, opencl=True):
         self.measured.append((self.steps, seconds))
         watts, fps = {A: (85, 100), B: (98, 105), AB: (78, 109)}.get(
             self.steps, (100, 100)
@@ -376,7 +376,9 @@ def test_efficiency_requires_lower_measured_voltage_at_comparable_clocks_in_each
     scan.adjust = adjust
     profiles = scan.run()["measured_profiles"]
     assert profiles["efficiency"]["steps_down"] == A
-    assert profiles["performance"]["steps_down"] == B
+    # Only Efficiency winners get full confirmations; B gained FPS without the
+    # voltage proof, so Performance has no confirmed gain over stock.
+    assert profiles["performance"]["steps_down"] == STOCK
     assert any(reason in message for message in scan.log)
 
 
@@ -526,7 +528,7 @@ def test_unverified_curve_or_failed_fixed_clock_controls_do_not_yield_profile(tm
         scan.run()
     assert not scan.writes
     scan.efficiency["q2rtx_passed"] = True
-    scan.measure = lambda seconds: {"opencl_passed": False}
+    scan.measure = lambda seconds, **_kw: {"opencl_passed": False}
     with pytest.raises(RuntimeError, match="starting clock"):
         scan.run()
     assert scan.pair == (STOCK, 2500)
@@ -569,16 +571,18 @@ def test_dose_response_keeps_input_and_observed_rail_changes_separate(
     assert result["measured_profiles"]["efficiency"]["steps_down"] == AB
     first, second, uncovered, *_ = result["reference_dose_response"]
     assert first["original_reference_input_mv"] == 750
-    assert first["status"] == "4 of 4 depths measured at matched clocks"
+    # The rail moved only 2 mV after 12.5 mV of input, so the point stops early.
+    assert first["status"] == "2 of 4 depths measured at matched clocks"
     assert [r["reference_input_change_mv"] for r in first["probes"]] == [
         -6.25,
         -12.5,
         -18.75,
         -25,
     ]
-    assert [r["matched_vddgfx_change_mv"] for r in first["probes"]] == [-6, -2, -2, -2]
-    # The rail barely follows deeper inputs: 0.13 mV per reference mV.
-    assert first["rail_mv_per_reference_mv"] == 0.13
+    assert [r["matched_vddgfx_change_mv"] for r in first["probes"]] == [-6, -2, None, None]
+    assert first["rail_mv_per_reference_mv"] == 0.32
+    assert any("Reference 1: the rail moved -2.0 mV" in line for line in scan.log)
+    assert (3, 0, 0, 0, 0) not in scan.applied
     # A depth at a different mean clock is left out of the fit.
     assert second["status"] == "3 of 4 depths measured at matched clocks"
     assert [r["matched_vddgfx_change_mv"] for r in second["probes"]] == [
@@ -627,3 +631,18 @@ def test_calibration_keeps_one_step_above_the_deepest_pass(tmp_path):
     assert B not in confirmed
     assert report["measured_profiles"]["efficiency"]["steps_down"] == A
     assert any("Reference 2 keeps its starting value" in line for line in scan.log)
+
+
+def test_stock_baselines_measure_without_repeating_opencl(tmp_path):
+    scan = Scan(tmp_path)
+    calls = []
+    measure = scan.measure
+
+    def record(seconds, opencl=True):
+        calls.append((scan.steps, opencl))
+        return measure(seconds, opencl)
+
+    scan.measure = record
+    scan.run()
+    assert [opencl for steps, opencl in calls if steps == STOCK] == [False] * 4
+    assert all(opencl for steps, opencl in calls if steps != STOCK)

@@ -10,12 +10,12 @@ from contextlib import nullcontext
 from dataclasses import asdict
 
 from auto_uv import amd_sweep
-from common.penguin_burner_paths import default_user_config_dir
 from cli.amd_references import (
     calibrate_references,
     references_available,
     run_reference_command,
 )
+from common.penguin_burner_paths import default_user_config_dir
 from runtime.daemon_client import (
     DaemonCompatibilityError,
     amd_release_offset,
@@ -197,7 +197,10 @@ def _calibration_stage(pci, card, diag, offset_mv):
             reason = current.get("reference_reason") or "Five-point calibration is unavailable."
             diag.log(f"Skipping five-point calibration: {reason}")
             return {"skipped": reason}, False
-        diag.log(f"Stage 2: five-point calibration at the verified global offset {offset_mv:+d} mV")
+        diag.log(
+            f"Stage 2: five-point calibration at the verified global offset {offset_mv:+d} mV. "
+            "Ctrl+C keeps the stage 1 result; --amd-skip-calibration skips this stage next time."
+        )
         stage = calibrate_references(current, diag, lact_active=lact, global_offset_mv=offset_mv)
         return stage, False
     except KeyboardInterrupt:
