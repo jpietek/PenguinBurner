@@ -401,11 +401,17 @@ def test_switch_back_to_efficiency_launches_voltage_only(
         assert dialog.vram_boost.isVisible()
     dialog.profile.setCurrentIndex(dialog.profile.findData("efficiency"))
     assert not dialog.boost.isVisible() and not dialog.vram_boost.isVisible()
+    # Only the RX 6600 XT offers the five-point stage; RDNA4 launches unchanged.
+    assert dialog.fine_tune.isVisible() == (index == 1)
+    if index == 1:
+        assert "fine-tune five calibration points" in dialog.plan.text()
+        dialog.fine_tune.click()
     dialog.start_button.click()
     qtbot.waitUntil(lambda: dialog.process is None)
     args = dialog.output.toPlainText()
     assert "--amd-profile efficiency" in args
     assert "--amd-core-boost-mhz" not in args and "--amd-vram-boost-mhz" not in args
+    assert ("--amd-skip-calibration" in args) == (index == 1)
 
 
 @pytest.mark.parametrize(

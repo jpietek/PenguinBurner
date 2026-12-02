@@ -321,7 +321,16 @@ def test_rdna4_voltage_only_keeps_existing_core_offset(radeon, capsys, initial, 
     assert report["final_sclk_max_mhz"] is None
     assert report["verified_core_boost_mhz"] == 0
     assert all(not any(k.startswith("target_") for k in req) for req in radeon.requests)
+    # The RX 6600 XT calibration stage never chains onto RDNA3/4 cards.
+    assert report["calibration"] is None
+    assert {req["method"] for req in radeon.requests} <= {
+        "amd_status",
+        "amd_set_offset",
+        "amd_release_offset",
+    }
     radeon.assert_released()
+    assert run("--amd-plan", PCI, *profile) == 0
+    assert "Stage 2" not in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("initial,delta", [(-25, 30), (0, 50), (300, 30)])
