@@ -7,7 +7,6 @@ from pathlib import Path
 from stability.amd_opencl import check_amd_opencl
 from stability.q2rtx.radeon import q2rtx_assets_ready, radeon_vulkan_check
 
-
 _PROC = Path("/proc")
 _TUNING_TOOLS = {"corectrl", "corectrl_helper"}
 

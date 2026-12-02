@@ -26,7 +26,6 @@ from runtime.support.amd_scan_diagnostics import AmdScanDiagnostics, radeon_regi
 from stability.amd_opencl import AmdWorkloadInterrupted, check_amd_opencl
 from stability.q2rtx.radeon import benchmark_amd_q2rtx, check_amd_q2rtx
 
-
 _FULL_CHECK_S = 120
 _PROBE_OPENCL_S = 30
 
