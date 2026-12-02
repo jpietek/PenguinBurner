@@ -48,6 +48,29 @@ def test_vulkan_selection_matches_exact_domain_and_rejects_non_unique_uuids():
             radeon_check._vulkan_uuid(report, BDF)
 
 
+def test_vulkan_driver_summary_names_only_the_selected_pci_device(monkeypatch):
+    driver = """
+VkPhysicalDeviceDriverProperties:
+---------------------------------
+    driverName = radv
+    driverInfo = Mesa 25.2.1
+    apiVersion = 1.4.318
+    deviceName = AMD Radeon RX 6600 XT (RADV NAVI23)
+"""
+    report = device(0, 0, uuid=OTHER) + device(1, 1) + driver
+    assert radeon_check.vulkan_driver(report, BDF) == (
+        "deviceName AMD Radeon RX 6600 XT (RADV NAVI23), driverName radv, "
+        "driverInfo Mesa 25.2.1, apiVersion 1.4.318"
+    )
+    assert radeon_check.vulkan_driver(device(0, 0), BDF) is None
+
+    def missing(*_args, **_kwargs):
+        raise FileNotFoundError("vulkaninfo")
+
+    monkeypatch.setattr(radeon_check.subprocess, "run", missing)
+    assert radeon_check.radeon_vulkan_driver(BDF).startswith("unavailable")
+
+
 @pytest.mark.parametrize("pins,success", [([HEX], True), ([], False), ([OTHER], False), ([HEX, OTHER], False)])
 def test_pinned_runtime_uses_renderer_stdout_and_ignores_nvidia_ordinal(tmp_path, monkeypatch, pins, success):
     def unexpected(*_args):

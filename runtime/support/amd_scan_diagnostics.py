@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
+import platform
 import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -12,17 +15,22 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
+from importlib import metadata
 from itertools import pairwise
 from pathlib import Path
 from statistics import fmean
 from time import monotonic
 from typing import NamedTuple, TextIO
+from urllib.parse import unquote, urlparse
 
 from common.penguin_burner_paths import default_user_config_dir
 from stability.amd_opencl import normalize_pci_bdf
 
 _PCI_DEVICES = Path("/sys/bus/pci/devices")
+_AMDGPU_PARAMETERS = Path("/sys/module/amdgpu/parameters")
+_OS_RELEASE = Path("/etc/os-release")
 _SAMPLE_INTERVAL_S = 5.0
+_JOURNAL_LINES = 400
 
 
 def _text(path: Path) -> str:
@@ -318,13 +326,126 @@ def _sensor_sample(device: Path) -> str:
     return ", ".join(fields) or "Radeon sensor data unavailable"
 
 
+def _git(source: Path, *args: str) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(source), *args],
+            capture_output=True, text=True, timeout=5, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout.strip()
+
+
+def _package_build() -> str:
+    """Installed version, plus the commit when pip installed from a local checkout."""
+    try:
+        dist = metadata.distribution("penguin-burner")
+    except metadata.PackageNotFoundError:
+        return "PenguinBurner (not installed as a package)"
+    build = f"PenguinBurner {dist.version}"
+    try:
+        url = json.loads(dist.read_text("direct_url.json") or "{}").get("url", "")
+    except (ValueError, OSError, AttributeError):
+        url = ""
+    parsed = urlparse(url)
+    if parsed.scheme == "file":
+        # Report only the commit: the checkout path can contain the user's name.
+        source = Path(unquote(parsed.path))
+        commit = _git(source, "rev-parse", "--short=12", "HEAD")
+        if commit:
+            changed = _git(source, "status", "--porcelain", "--untracked-files=no")
+            build += f", commit {commit}{' with local changes' if changed else ''}"
+    return build
+
+
+def _os_name() -> str:
+    try:
+        text = _OS_RELEASE.read_text(encoding="utf-8")
+    except OSError:
+        return "unknown distribution"
+    match = re.search(r'^PRETTY_NAME="?([^"\n]+)"?$', text, re.MULTILINE)
+    return match[1] if match else "unknown distribution"
+
+
+def environment_lines(pci_bdf: str) -> list[str]:
+    """Read-only facts a tester's single log needs: build, system and the card's controls."""
+    bdf = normalize_pci_bdf(pci_bdf)
+    device = _PCI_DEVICES / bdf
+    lines = [
+        f"Build: {_package_build()}",
+        f"System: {_os_name()}; Linux {platform.release()}; Python {platform.python_version()}",
+        "amdgpu ppfeaturemask: "
+        + (_text(_AMDGPU_PARAMETERS / "ppfeaturemask") or "unavailable"),
+    ]
+    ids = [
+        _text(device / name) or "?"
+        for name in ("vendor", "device", "revision", "subsystem_vendor", "subsystem_device")
+    ]
+    lines.append(
+        f"Card {bdf}: PCI {ids[0]}:{ids[1]} rev {ids[2]}, subsystem {ids[3]}:{ids[4]}, "
+        f"VBIOS {_text(device / 'vbios_version') or 'unavailable'}"
+    )
+    hwmon = _hwmon(device)
+    controls = [
+        f"performance level {_text(device / 'power_dpm_force_performance_level') or '?'}",
+    ]
+    active = re.search(r"^.*\*.*$", _text(device / "pp_power_profile_mode"), re.MULTILINE)
+    if active:
+        controls.append(f"power profile {' '.join(active[0].split())}")
+    if hwmon:
+        for label, name, divisor in (
+            ("power cap", "power1_cap", 1e6),
+            ("default cap", "power1_cap_default", 1e6),
+        ):
+            value = _number(hwmon / name)
+            if value is not None:
+                controls.append(f"{label} {value / divisor:g} W")
+        fan = _text(hwmon / "pwm1_enable")
+        if fan:
+            controls.append(f"fan mode {fan}")
+    lines.append("Controls: " + ", ".join(controls))
+    features = _text(device / "pp_features").splitlines()
+    if features:
+        lines.append(f"SMU features: {features[0]}")
+    for name in ("pp_dpm_sclk", "pp_dpm_mclk"):
+        levels = " | ".join(_text(device / name).splitlines())
+        if levels:
+            lines.append(f"{name}: {levels}")
+    for name in ("pp_od_clk_voltage", "pp_od_vddgfx_boundaries"):
+        for row in _text(device / name).splitlines():
+            lines.append(f"{name}: {row}")
+    return lines
+
+
+def _daemon_journal(since: float) -> list[str]:
+    command = [
+        "journalctl", "-u", "penguin-burnerd.service", "--since", f"@{int(since)}",
+        "--no-pager", "-q", "-o", "short-iso",
+    ]
+    hint = "attach `journalctl -u penguin-burnerd.service -b` by hand"
+    try:
+        result = subprocess.run(
+            command, capture_output=True, text=True, errors="replace", timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return [f"Daemon journal unavailable ({exc}); {hint}"]
+    rows = result.stdout.splitlines()
+    if result.returncode or not rows:
+        reason = (result.stderr.strip().splitlines() or ["no entries for this scan"])[0]
+        return [f"Daemon journal unavailable ({reason}); {hint}"]
+    skipped = len(rows) - _JOURNAL_LINES
+    note = [f"Daemon journal: {skipped} earlier lines omitted"] if skipped > 0 else []
+    return note + [f"Daemon journal: {row}" for row in rows[-_JOURNAL_LINES:]]
+
+
 class AmdScanDiagnostics:
     def __init__(self) -> None:
         self.path: Path | None = None
         self._file: TextIO | None = None
         self._lock = threading.Lock()
 
-    def log(self, message: str) -> None:
+    def log(self, message: str, *, terminal: bool = True) -> None:
         stamp = datetime.now(UTC).isoformat(timespec="milliseconds")
         entries = "".join(f"{stamp} {part}\n" for part in str(message).splitlines())
         with self._lock:
@@ -340,7 +461,8 @@ class AmdScanDiagnostics:
                         file=sys.stderr,
                         flush=True,
                     )
-            print(entries, file=sys.stderr, end="", flush=True)
+            if terminal:
+                print(entries, file=sys.stderr, end="", flush=True)
 
     @contextmanager
     def monitor(self, pci_bdf: str) -> Iterator[None]:
@@ -381,6 +503,7 @@ class AmdScanDiagnostics:
 @contextmanager
 def amd_scan_diagnostics() -> Iterator[AmdScanDiagnostics]:
     report = AmdScanDiagnostics()
+    started = datetime.now(UTC).timestamp()
     directory = default_user_config_dir() / "debug-logs"
     with ExitStack() as files:
         try:
@@ -395,7 +518,9 @@ def amd_scan_diagnostics() -> Iterator[AmdScanDiagnostics]:
             report.log(f"Could not open a Radeon diagnostic file: {exc}")
         try:
             if report.path is not None:
-                report.log(f"Radeon scan log: {report.path}")
+                # Testers post this log publicly; keep their home directory out of it.
+                shown = str(report.path).replace(str(Path.home()), "~", 1)
+                report.log(f"Radeon scan log: {shown}")
             yield report
         except KeyboardInterrupt:
             report.log("Radeon scan cancelled.")
@@ -406,6 +531,15 @@ def amd_scan_diagnostics() -> Iterator[AmdScanDiagnostics]:
         else:
             report.log("Radeon scan completed.")
         finally:
+            if report.path is not None:
+                journal = _daemon_journal(started)
+                for line in journal:
+                    report.log(line, terminal=False)
+                print(
+                    f"Added {len(journal)} daemon journal line(s) to the scan log.",
+                    file=sys.stderr,
+                    flush=True,
+                )
             with report._lock:
                 report._file = None
                 try:

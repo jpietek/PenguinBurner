@@ -15,10 +15,19 @@ from cli.amd_references import (
     references_available,
     run_reference_command,
 )
-from runtime.daemon_client import amd_release_offset, amd_set_offset, amd_status
-from runtime.support.amd_scan_diagnostics import amd_scan_diagnostics
+from runtime.daemon_client import (
+    amd_release_offset,
+    amd_set_offset,
+    amd_status,
+    daemon_status,
+)
+from runtime.support.amd_scan_diagnostics import amd_scan_diagnostics, environment_lines
 from stability.amd_opencl import check_amd_opencl
-from stability.q2rtx.radeon import benchmark_amd_q2rtx, check_amd_q2rtx
+from stability.q2rtx.radeon import (
+    benchmark_amd_q2rtx,
+    check_amd_q2rtx,
+    radeon_vulkan_driver,
+)
 
 
 def add_amd_arguments(parser):
@@ -110,6 +119,21 @@ def _selected_card(status, pci_bus_id):
     )
 
 
+def _log_environment(diag, pci):
+    """Make one shared scan log enough to debug a tester's run without follow-up questions."""
+    for line in environment_lines(pci):
+        diag.log(line)
+    try:
+        daemon = daemon_status()
+        diag.log(
+            f"Daemon: version {daemon.get('version')}, build {daemon.get('build')}, "
+            f"capabilities {', '.join(daemon.get('capabilities') or ())}"
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        diag.log(f"Daemon status unavailable: {exc}")
+    diag.log(f"Vulkan {pci}: {radeon_vulkan_driver(pci)}")
+
+
 def _calibration_stage(pci, card, diag, offset_mv, *, enabled):
     """Stage 2 of a chained RX 6600 XT run: five-point calibration on the global result."""
     if not enabled:
@@ -182,6 +206,7 @@ def _run(args, diag):
         diag.log(
             f"Detected {len(status['cards'])} Radeon device(s); LACT active={status.get('lact_active')}; selected {json.dumps(public)}"
         )
+        _log_environment(diag, pci)
     if args.amd_profile in ("five-zone", "six-zone"):
         if any(value is not None for value in (args.amd_step_mv, args.amd_floor_mv, args.amd_vram_boost_mhz)) or args.amd_vram_max:
             raise ValueError("Calibration uses its own voltage trials. Remove global offset and VRAM options.")

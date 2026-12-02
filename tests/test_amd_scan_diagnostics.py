@@ -331,3 +331,86 @@ def test_region_meter_rejects_sensor_reads_spanning_two_operating_points(
             assert "power_w=100.0" in message and "paired=False" in message
     with pytest.raises(RuntimeError, match="0 of 10"):
         meter.result(60, 10)
+
+
+def test_environment_header_has_debug_facts_but_no_board_identity(tmp_path, monkeypatch):
+    device = tmp_path / "pci" / PCI
+    hwmon = device / "hwmon/hwmon1"
+    hwmon.mkdir(parents=True)
+    monkeypatch.setattr(diagnostics, "_PCI_DEVICES", tmp_path / "pci")
+    params = tmp_path / "params"
+    params.mkdir()
+    (params / "ppfeaturemask").write_text("0xffffffff\n")
+    monkeypatch.setattr(diagnostics, "_AMDGPU_PARAMETERS", params)
+    (tmp_path / "os-release").write_text('NAME=Fedora\nPRETTY_NAME="Fedora Linux 44"\n')
+    monkeypatch.setattr(diagnostics, "_OS_RELEASE", tmp_path / "os-release")
+    monkeypatch.setattr(diagnostics, "_package_build", lambda: "PenguinBurner 0.9.0+amd, commit abc")
+    for name, value in {
+        "vendor": "0x1002", "device": "0x73ff", "revision": "0xc1",
+        "subsystem_vendor": "0x1da2", "subsystem_device": "0x448e",
+        "vbios_version": "113-D4120100-100", "unique_id": "SECRET-BOARD-ID",
+        "power_dpm_force_performance_level": "auto",
+        "pp_power_profile_mode": "PROFILE_INDEX(NAME)\n 0 BOOTUP_DEFAULT*:\n 1 3D_FULL_SCREEN :",
+        "pp_features": "features high: 0x00003343 low: 0xa36b6dfb\n00. DPM_PREFETCHER ( 0) : enabled",
+        "pp_dpm_sclk": "0: 500Mhz\n1: 2589Mhz *",
+        "pp_od_clk_voltage": "OD_SCLK:\n0: 500Mhz\n1: 2589Mhz\nOD_VDDGFX_OFFSET:\n0mV",
+    }.items():
+        (device / name).write_text(value)
+    for name, value in {"name": "amdgpu", "power1_cap": "160000000", "power1_cap_default": "160000000", "pwm1_enable": "2"}.items():
+        (hwmon / name).write_text(value)
+    text = "\n".join(diagnostics.environment_lines(PCI))
+    for fact in (
+        "commit abc", "Fedora Linux 44", "ppfeaturemask: 0xffffffff",
+        "PCI 0x1002:0x73ff rev 0xc1, subsystem 0x1da2:0x448e, VBIOS 113-D4120100-100",
+        "performance level auto", "power profile 0 BOOTUP_DEFAULT*:", "power cap 160 W", "fan mode 2",
+        "SMU features: features high", "pp_dpm_sclk: 0: 500Mhz | 1: 2589Mhz *",
+        "pp_od_clk_voltage: OD_VDDGFX_OFFSET:", "pp_od_clk_voltage: 0mV",
+    ):
+        assert fact in text
+    assert "SECRET" not in text
+
+
+def test_build_reports_the_checkout_commit_without_its_path(monkeypatch):
+    class Dist:
+        version = "0.9.0+amd"
+
+        def read_text(self, name):
+            assert name == "direct_url.json"
+            return '{"url": "file:///home/tester/PenguinBurner", "dir_info": {}}'
+
+    calls = []
+
+    def git(source, *args):
+        calls.append((source, args))
+        return "1e028a2c0ffe" if args[0] == "rev-parse" else " M cli/amd.py"
+
+    monkeypatch.setattr(diagnostics.metadata, "distribution", lambda _name: Dist())
+    monkeypatch.setattr(diagnostics, "_git", git)
+    build = diagnostics._package_build()
+    assert build == "PenguinBurner 0.9.0+amd, commit 1e028a2c0ffe with local changes"
+    assert calls[0][0] == Path("/home/tester/PenguinBurner") and "tester" not in build
+
+
+@pytest.mark.parametrize("journal", ["ok", "denied"])
+def test_scan_log_appends_daemon_journal_and_hides_home(tmp_path, monkeypatch, capsys, journal):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(diagnostics, "default_user_config_dir", lambda: tmp_path / ".config")
+
+    def journalctl(command, **_kwargs):
+        assert command[:3] == ["journalctl", "-u", "penguin-burnerd.service"]
+        if journal == "ok":
+            return subprocess.CompletedProcess(command, 0, "2026-12-02T10:00:00 burnerd: lease restored\n", "")
+        return subprocess.CompletedProcess(command, 1, "", "No journal files were opened due to insufficient permissions.\n")
+
+    monkeypatch.setattr(diagnostics.subprocess, "run", journalctl)
+    with diagnostics.amd_scan_diagnostics() as report:
+        report.log("work")
+    text = report.path.read_text()
+    assert "Radeon scan log: ~/.config/debug-logs/amd-scan-" in text
+    if journal == "ok":
+        assert "Daemon journal: 2026-12-02T10:00:00 burnerd: lease restored" in text
+    else:
+        assert "Daemon journal unavailable (No journal files were opened" in text
+        assert "attach `journalctl -u penguin-burnerd.service -b` by hand" in text
+    err = capsys.readouterr().err
+    assert "Daemon journal" not in err and "daemon journal line(s)" in err

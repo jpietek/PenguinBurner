@@ -20,10 +20,46 @@ from stability.q2rtx.models import (
 from stability.q2rtx.runtime import run_q2rtx_stability_test
 
 
+def _devices(report: str) -> list[str]:
+    return re.split(r"^GPU\d+:\s*$", report, flags=re.MULTILINE)[1:]
+
+
+def _pci_address(device: str) -> str | None:
+    pci_section = device.partition("VkPhysicalDevicePCIBusInfoPropertiesEXT:\n")[2].split("\n\n", 1)[0]
+    pci = dict(re.findall(r"^\s*(pciDomain|pciBus|pciDevice|pciFunction)\s*=\s*(\d+)\s*$", pci_section, re.MULTILINE))
+    if len(pci) != 4:
+        return None
+    domain, bus, slot, function = (int(pci[key]) for key in ("pciDomain", "pciBus", "pciDevice", "pciFunction"))
+    return f"{domain:04x}:{bus:02x}:{slot:02x}.{function:x}"
+
+
+def vulkan_driver(report: str, target_bdf: str) -> str | None:
+    """Summarize the Vulkan driver of the device at one PCI address in `vulkaninfo --text` output."""
+    keys = ("deviceName", "driverName", "driverInfo", "apiVersion", "driverVersion")
+    for device in _devices(report):
+        if _pci_address(device) != target_bdf:
+            continue
+        values = dict(re.findall(rf"^\s*({'|'.join(keys)})\s*=\s*(.+?)\s*$", device, re.MULTILINE))
+        return ", ".join(f"{key} {values[key]}" for key in keys if key in values) or None
+    return None
+
+
+def radeon_vulkan_driver(pci_bdf: str) -> str:
+    """Best-effort driver summary for scan diagnostics; never raises."""
+    try:
+        report = subprocess.run(
+            ["vulkaninfo", "--text"], check=True, capture_output=True, text=True, errors="replace",
+            env=radeon_vulkan_env(stable_subprocess_env()), timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"unavailable ({exc})"
+    return vulkan_driver(report.stdout, normalize_pci_bdf(pci_bdf)) or "no Vulkan device at this PCI address"
+
+
 def _vulkan_uuid(report: str, target_bdf: str) -> str:
     matches: set[str] = set()
     addresses: dict[str, set[str | None]] = {}
-    for device in re.split(r"^GPU\d+:\s*$", report, flags=re.MULTILINE)[1:]:
+    for device in _devices(report):
         values = dict(re.findall(r"^\s*(vendorID|deviceUUID)\s*=\s*([\w-]+)", device, re.MULTILINE))
         try:
             uuid = UUID(values["deviceUUID"])
@@ -32,12 +68,7 @@ def _vulkan_uuid(report: str, target_bdf: str) -> str:
             continue
         if not uuid.int:
             continue
-        pci_section = device.partition("VkPhysicalDevicePCIBusInfoPropertiesEXT:\n")[2].split("\n\n", 1)[0]
-        pci = dict(re.findall(r"^\s*(pciDomain|pciBus|pciDevice|pciFunction)\s*=\s*(\d+)\s*$", pci_section, re.MULTILINE))
-        address = None
-        if len(pci) == 4:
-            domain, bus, slot, function = (int(pci[key]) for key in ("pciDomain", "pciBus", "pciDevice", "pciFunction"))
-            address = f"{domain:04x}:{bus:02x}:{slot:02x}.{function:x}"
+        address = _pci_address(device)
         addresses.setdefault(uuid.hex, set()).add(address)
         if vendor == 0x1002 and address == target_bdf:
             matches.add(uuid.hex)

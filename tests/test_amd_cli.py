@@ -7,6 +7,7 @@ import pytest
 
 from cli import amd, entry
 from runtime import daemon_client
+from runtime.support import amd_scan_diagnostics
 
 PCI = "0001:04:00.0"
 START = {"offset_mv": -5, "sclk_max_mhz": 2450, "mclk_max_mhz": 1000}
@@ -40,6 +41,9 @@ class Radeon:
         self.lease_start = {}
 
     def request(self, req, **_kwargs):
+        if req["method"] == "status":
+            # Read-only diagnostics header; not part of the scan's request log.
+            return {"version": "0.9.0+amd", "build": "test", "capabilities": ["amd-offset-scan-v1"]}
         self.requests.append(req.copy())
         if req["method"] == "amd_status":
             return {"cards": [self.card.copy()], "lact_active": False}
@@ -89,6 +93,10 @@ def radeon(monkeypatch):
     monkeypatch.setattr(daemon_client, "daemon_payload_request", board.request)
     monkeypatch.setattr(amd, "check_amd_opencl", partial(board.workload, "OpenCL"))
     monkeypatch.setattr(amd, "check_amd_q2rtx", partial(board.workload, "Q2RTX"))
+    monkeypatch.setattr(amd, "radeon_vulkan_driver", lambda _pci: "driverName radv, driverInfo Mesa 25.2.1")
+    monkeypatch.setattr(
+        amd_scan_diagnostics, "_daemon_journal", lambda _since: ["Daemon journal: lease restored"]
+    )
     return board
 
 
@@ -191,6 +199,11 @@ def test_default_efficiency_verifies_voltage_without_clock_writes(
         "Q2RTX checked",
         "Daemon release readback",
         "Final result",
+        "Build: PenguinBurner",
+        "System: ",
+        "Daemon: version 0.9.0+amd",
+        f"Vulkan {PCI}: driverName radv, driverInfo Mesa 25.2.1",
+        "Daemon journal: lease restored",
     ):
         assert evidence in text
     assert "private-board-identity" not in text

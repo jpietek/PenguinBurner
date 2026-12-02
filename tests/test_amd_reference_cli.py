@@ -30,6 +30,8 @@ def scan(monkeypatch, tmp_path):
     requests = []
 
     def rpc(req, **_kwargs):
+        if req["method"] == "status":
+            return {"version": "0.9.0+amd", "build": "test", "capabilities": []}
         requests.append(req.copy())
         six = "voltage_boundaries" in card
         core_key = "sclk_offset_mhz" if six else "sclk_max_mhz"
