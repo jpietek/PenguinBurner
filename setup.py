@@ -342,6 +342,10 @@ class build_py(_build_py):
                 require=require_daemon,
             )
             return
+        too_old = _cargo_too_old(cargo)
+        if too_old:
+            self._daemon_unavailable(too_old, require=require_daemon)
+            return
         output_dir = Path(self.build_lib) / "runtime" / "daemon_bin"
         output_dir.mkdir(parents=True, exist_ok=True)
         try:
@@ -402,6 +406,27 @@ def _env_flag_disabled(name: str) -> bool:
         "no",
         "off",
     }
+
+
+def _cargo_too_old(cargo: str) -> str | None:
+    """Explain an old toolchain up front instead of burying cargo's MSRV error in pip output."""
+    match = re.search(r'^rust-version\s*=\s*"(\d+)\.(\d+)', DAEMON_MANIFEST.read_text(), re.MULTILINE)
+    if not match:
+        return None
+    try:
+        version = subprocess.run(
+            [cargo, "--version"], capture_output=True, text=True, check=True, timeout=30
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = re.search(r"cargo (\d+)\.(\d+)", version)
+    needed = (int(match[1]), int(match[2]))
+    if found and (int(found[1]), int(found[2])) < needed:
+        return (
+            f"penguin-burnerd needs Rust {needed[0]}.{needed[1]} or newer, found {version}. "
+            "Install a current toolchain with rustup (https://rustup.rs)."
+        )
+    return None
 
 
 def _env_flag_enabled(name: str) -> bool:

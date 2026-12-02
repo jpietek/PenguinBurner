@@ -368,7 +368,8 @@ def run_reference_scan(
             return None
         if steps != _STOCK and journal.prevents(raw):
             log(
-                f"Skipped {steps}: previously failed or interrupted vector, or a more aggressive setting"
+                f"Skipped {steps}: previously failed or interrupted vector, or a more aggressive setting "
+                "(--amd-reset-history forgets it)"
             )
             return None
         row = {

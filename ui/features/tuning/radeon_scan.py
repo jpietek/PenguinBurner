@@ -45,6 +45,7 @@ class CardScan:
     vram_enabled: bool = False
     vram_boost: int | None = None
     fine_tune: bool = True
+    reset_history: bool = False
     notes: str = ""
     run_plan: str = ""
     output: str = ""
@@ -248,6 +249,12 @@ class RadeonScanDialog(W.QDialog):
             "where measurements show a gain. Uncheck to skip."
         )
         form.addRow(self.fine_tune)
+        self.reset_history = W.QCheckBox("Forget this card's earlier failed settings")
+        self.reset_history.setToolTip(
+            "Use after a crash that was not caused by the GPU settings, such as a closed "
+            "terminal or a power cut, which would otherwise limit the next scan."
+        )
+        form.addRow(self.reset_history)
         self.vram_boost = W.QSpinBox()
         self.vram_boost.setPrefix("+")
         self.vram_boost.setSuffix(" MHz")
@@ -311,6 +318,7 @@ class RadeonScanDialog(W.QDialog):
         self.curve_boost.valueChanged.connect(self.update_plan)
         self.tune_vram.toggled.connect(self.update_plan)
         self.fine_tune.toggled.connect(self.update_plan)
+        self.reset_history.toggled.connect(self.update_plan)
         self.floor.valueChanged.connect(self.update_plan)
         self.step.currentIndexChanged.connect(self.update_plan)
         self.boost.valueChanged.connect(self.update_plan)
@@ -417,6 +425,7 @@ class RadeonScanDialog(W.QDialog):
             )
             self.tune_vram.setChecked(record.vram_enabled and memory_room > 0)
             self.fine_tune.setChecked(record.fine_tune)
+            self.reset_history.setChecked(record.reset_history)
             self.notes.setText(record.notes)
         else:
             self.notes.clear()
@@ -455,6 +464,7 @@ class RadeonScanDialog(W.QDialog):
             )
             record.vram_enabled = self.tune_vram.isChecked()
             record.fine_tune = self.fine_tune.isChecked()
+            record.reset_history = self.reset_history.isChecked()
             self.form.setRowVisible(self.fine_tune, record.chained)
             performance = record.profile == "performance"
             reference_mode = record.calibration
@@ -694,6 +704,8 @@ class RadeonScanDialog(W.QDialog):
             command.extend(["--amd-vram-boost-mhz", str(record.vram_bound)])
         if record.chained and not record.fine_tune:
             command.append("--amd-skip-calibration")
+        if record.reset_history:
+            command.append("--amd-reset-history")
         command.extend(["--amd-verify", "both"])
         record.run_plan = self.plan_report(record)
         record.output = ""

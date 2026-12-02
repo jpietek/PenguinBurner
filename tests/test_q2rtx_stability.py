@@ -1123,3 +1123,19 @@ def test_q2rtx_runtime_env_omits_target_uuid_without_identity() -> None:
     )
 
     assert "Q2RTX_TARGET_UUID" not in env
+
+
+def test_truncated_download_never_reaches_the_cache(tmp_path, monkeypatch) -> None:
+    class Response(io.BytesIO):
+        headers = {"Content-Length": "10"}
+
+    monkeypatch.setattr(
+        q2rtx_downloader.urllib_request, "urlopen", lambda *_a, **_k: Response(b"12345")
+    )
+    monkeypatch.setattr(q2rtx_downloader, "claim_desktop_user_ownership", lambda *_a, **_k: None)
+    destination = tmp_path / "q2rtx.tar.gz"
+    with pytest.raises(StabilityTestError, match="incomplete download"):
+        q2rtx_downloader._download_file(
+            "https://example.invalid/q2rtx.tar.gz", destination, label="Q2RTX", show_progress=False
+        )
+    assert list(tmp_path.iterdir()) == []

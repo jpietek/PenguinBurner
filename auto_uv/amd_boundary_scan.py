@@ -358,7 +358,7 @@ def run_boundary_scan(
         if pair != stock:
             if journal.prevents(pair):
                 raise RuntimeError(
-                    "Fixed curve control previously failed or was interrupted"
+                    "Fixed curve control previously failed or was interrupted; rerun with --amd-reset-history if it came from a crash unrelated to the GPU"
                 )
             journal.mark(pair, unsafe=True)
         row = measurement(pair, seconds, "Control")
@@ -375,7 +375,8 @@ def run_boundary_scan(
         nonlocal cached
         if journal.prevents(pair):
             log(
-                f"Skipping {pair}: previously failed or interrupted setting, or a more aggressive setting"
+                f"Skipping {pair}: previously failed or interrupted setting, or a more aggressive setting "
+                "(--amd-reset-history forgets it)"
             )
             return None
         for attempt in range(2):

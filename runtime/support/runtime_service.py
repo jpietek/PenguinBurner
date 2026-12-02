@@ -1231,7 +1231,13 @@ def reexec_daemon_lifecycle_with_root(argv: list[str]) -> int:
         str(Path(sys.argv[0]).resolve()),
         *argv,
     ]
-    return subprocess.run(command, check=False).returncode
+    returncode = subprocess.run(command, check=False).returncode
+    sudo = shutil.which("sudo")
+    if Path(escalator).name == "pkexec" and returncode in (126, 127) and sudo and sys.stdin.isatty():
+        # No polkit agent (for example over SSH) or a refused prompt: offer sudo in the terminal.
+        print("pkexec could not authorize this step; retrying with sudo.", file=sys.stderr, flush=True)
+        returncode = subprocess.run([sudo, *command[1:]], check=False).returncode
+    return returncode
 
 
 def install_systemd_service(program_file, argv, *, journal_hours, log):

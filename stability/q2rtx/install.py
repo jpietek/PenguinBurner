@@ -213,11 +213,16 @@ def _ensure_q2rtx_shareware_data(
         "Extracting Q2RTX shareware data",
         path=str(install_dir),
     )
-    _extract_q2rtx_data_files(
-        data_archive_path,
-        install_dir,
-        required_files=Q2RTX_REQUIRED_DATA_FILES,
-    )
+    try:
+        _extract_q2rtx_data_files(
+            data_archive_path,
+            install_dir,
+            required_files=Q2RTX_REQUIRED_DATA_FILES,
+        )
+    except Exception:
+        # A damaged cached archive would otherwise fail the same way on every run.
+        data_archive_path.unlink(missing_ok=True)
+        raise
     return "downloaded"
 
 
@@ -305,7 +310,12 @@ def install_latest_q2rtx(
         "Extracting Q2RTX archive",
         path=str(install_dir),
     )
-    _extract_q2rtx_archive(archive_path, install_dir)
+    try:
+        _extract_q2rtx_archive(archive_path, install_dir)
+    except Exception:
+        # A damaged cached archive would otherwise fail the same way on every run.
+        archive_path.unlink(missing_ok=True)
+        raise
     _emit_dependency_progress(
         progress_callback,
         70.0,

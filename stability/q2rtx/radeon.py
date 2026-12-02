@@ -155,7 +155,9 @@ def benchmark_amd_q2rtx(
             if "does not support a ray tracing API" in line:
                 reason = "the selected Vulkan device exposes no usable ray-tracing API"
                 break
-        raise StabilityTestError(f"Q2RTX verification on {bdf} failed ({reason}). See {result.log_path}")
+        tail = " | ".join(line.strip() for line in result.output_tail[-3:] if line.strip())
+        detail = f" Last output: {tail}." if tail else ""
+        raise StabilityTestError(f"Q2RTX verification on {bdf} failed ({reason}).{detail} See {result.log_path}")
     summary = result.benchmark_summary
     if summary.measured_s + 0.001 < seconds:
         raise StabilityTestError(f"Q2RTX rendered only {summary.measured_s:.2f} of {seconds}s on {bdf}")

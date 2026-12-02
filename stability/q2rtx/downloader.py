@@ -172,6 +172,12 @@ def _download_file(
                         if show_progress:
                             print(status, end="", flush=True)
                         last_update_monotonic = now_monotonic
+            if total_bytes and downloaded_bytes != total_bytes:
+                # A cut connection must not leave a truncated archive in the cache.
+                tmp_path.unlink(missing_ok=True)
+                raise StabilityTestError(
+                    f"incomplete download from {url}: {downloaded_bytes} of {total_bytes} bytes"
+                )
             if show_progress:
                 elapsed_s = max(time.monotonic() - started_monotonic, 0.001)
                 speed_bps = downloaded_bytes / elapsed_s

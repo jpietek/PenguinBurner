@@ -80,7 +80,10 @@ def daemon_payload_request(
                 if b"\n" in chunk:
                     break
     except FileNotFoundError as exc:
-        raise RuntimeError(f"PenguinBurner daemon socket not found: {socket_path}") from exc
+        raise RuntimeError(
+            f"PenguinBurner daemon socket not found: {socket_path}. "
+            "Install the service with: pburn-cli --install-systemd-service"
+        ) from exc
     except OSError as exc:
         raise RuntimeError(f"failed to connect to PenguinBurner daemon: {exc}") from exc
 
@@ -132,7 +135,10 @@ def daemon_stream_request(
                     if raw_line.strip():
                         yield _decode_response_line(raw_line)
     except FileNotFoundError as exc:
-        raise RuntimeError(f"PenguinBurner daemon socket not found: {socket_path}") from exc
+        raise RuntimeError(
+            f"PenguinBurner daemon socket not found: {socket_path}. "
+            "Install the service with: pburn-cli --install-systemd-service"
+        ) from exc
     except OSError as exc:
         raise RuntimeError(f"failed to connect to PenguinBurner daemon: {exc}") from exc
 

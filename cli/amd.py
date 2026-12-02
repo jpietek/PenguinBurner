@@ -10,6 +10,7 @@ from contextlib import nullcontext
 from dataclasses import asdict
 
 from auto_uv import amd_sweep
+from common.penguin_burner_paths import default_user_config_dir
 from cli.amd_references import (
     calibrate_references,
     references_available,
@@ -98,6 +99,12 @@ def add_amd_arguments(parser):
         help="Final verification requires both OpenCL and Q2RTX.",
     )
     parser.add_argument(
+        "--amd-reset-history",
+        action="store_true",
+        help="Before an --amd-auto-uv scan, forget this card's earlier failed or interrupted settings "
+        "(use after a crash unrelated to the GPU).",
+    )
+    parser.add_argument(
         "--amd-skip-calibration",
         action="store_true",
         help="On a supported RX 6600 XT, skip the five-point calibration that follows the global scan.",
@@ -139,6 +146,16 @@ def _log_environment(diag, pci):
     except (OSError, RuntimeError, ValueError) as exc:
         diag.log(f"Daemon status unavailable: {exc}")
     diag.log(f"Vulkan {pci}: {radeon_vulkan_driver(pci)}")
+
+
+def _reset_history(pci, diag):
+    """Forget every stored limit for this slot: global, five-point and six-point records."""
+    directory = default_user_config_dir() / "amd-scans"
+    removed = 0
+    for path in directory.glob(f"{pci.lower()}-*.json"):
+        path.unlink(missing_ok=True)
+        removed += 1
+    diag.log(f"Forgot {removed} earlier scan record(s) for {pci}")
 
 
 def _workload_checks(pci, diag):
@@ -202,6 +219,7 @@ def dispatch_amd(argv):
             not args.amd_status
             or args.amd_vram_max
             or args.amd_skip_calibration
+            or args.amd_reset_history
             or any(
                 v is not None
                 for v in (
@@ -235,9 +253,15 @@ def _run(args, diag):
         diag.log(
             f"Linux {platform.release()}; selecting Radeon {address or '(automatic)'}"
         )
+    if args.amd_reset_history and diag is None:
+        raise ValueError("--amd-reset-history applies to --amd-auto-uv.")
     status = amd_status()
     card = _selected_card(status, address.lower())
     pci = card["pci_bus_id"]
+    if diag is None:
+        # A pasted plan should carry the same system facts as a scan log.
+        for line in environment_lines(pci):
+            print(line, flush=True)
     if diag:
         public = {key: value for key, value in card.items() if key != "board_id"}
         diag.log(
@@ -250,6 +274,8 @@ def _run(args, diag):
             raise RuntimeError(
                 f"{exc}. Reinstall the service from this build: pburn-cli --install-systemd-service"
             ) from exc
+        if args.amd_reset_history:
+            _reset_history(pci, diag)
     _workload_checks(pci, diag)
     if args.amd_profile in ("five-zone", "six-zone"):
         if any(value is not None for value in (args.amd_step_mv, args.amd_floor_mv, args.amd_vram_boost_mhz)) or args.amd_vram_max:

@@ -529,3 +529,18 @@ def test_cancelled_stage2_still_prints_the_verified_global_result(rx6600xt, monk
     assert result["verified_offset_mv"] == -10
     assert result["calibration"] == {"error": "Five-point calibration was cancelled."}
     radeon.assert_released()
+
+
+def test_reset_history_forgets_only_the_selected_slot(radeon, config_dir, capsys):
+    scans = config_dir / "amd-scans"
+    scans.mkdir(parents=True)
+    mine = [scans / f"{PCI}-boardhash.json", scans / f"{PCI}-identity-references.json"]
+    other = scans / "0000:0a:00.0-boardhash.json"
+    for path in (*mine, other):
+        path.write_text('{"in_progress_mv": -5, "limit_mv": null}')
+    with pytest.raises(ValueError, match="applies to --amd-auto-uv"):
+        amd.dispatch_amd(["--amd-plan", PCI, "--amd-reset-history"])
+    assert all(path.exists() for path in mine)
+    assert run("--amd-auto-uv", PCI, "--amd-reset-history") == 0
+    assert not any(path.exists() for path in mine) and other.exists()
+    capsys.readouterr()

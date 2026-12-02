@@ -96,7 +96,10 @@ def scan_offsets(
     if previous_limit is not None:
         floor = max(floor, previous_limit + 1)
     if floor > -step_mv:
-        raise RuntimeError(f"No negative {step_mv} mV rung available above the selected or recorded limit")
+        raise RuntimeError(
+            f"No negative {step_mv} mV rung available above the selected or recorded limit; "
+            "rerun with --amd-reset-history if it came from a crash unrelated to the GPU"
+        )
     return range(0, floor - 1, -step_mv)
 
 

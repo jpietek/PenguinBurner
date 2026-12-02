@@ -2095,3 +2095,22 @@ def test_reexec_daemon_lifecycle_refuses_flatpak_sandbox(monkeypatch) -> None:
             ["--install-systemd-service"]
         )
     assert commands == []
+
+
+def test_reexec_retries_with_sudo_when_pkexec_cannot_authorize(monkeypatch) -> None:
+    monkeypatch.setattr(runtime_service, "running_in_flatpak", lambda: False)
+    monkeypatch.setattr(runtime_service, "env_command_prefix", lambda: ["/usr/bin/env"])
+    monkeypatch.setattr(runtime_service.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(runtime_service.sys, "argv", ["/opt/pb/pburn-cli"])
+    monkeypatch.setattr(runtime_service.sys.stdin, "isatty", lambda: True, raising=False)
+    results = iter([127, 0])
+    commands: list = []
+    monkeypatch.setattr(
+        runtime_service.subprocess,
+        "run",
+        lambda command, check: commands.append(list(command))
+        or SimpleNamespace(returncode=next(results)),
+    )
+    assert runtime_service.reexec_daemon_lifecycle_with_root(["--install-systemd-service"]) == 0
+    assert [command[0] for command in commands] == ["/usr/bin/pkexec", "/usr/bin/sudo"]
+    assert commands[1][1:] == commands[0][1:]
