@@ -447,7 +447,7 @@ def run_reference_scan(
                 )
                 continue
             objectives = set()
-            for obj, metric in _METRICS.items():
+            for obj in _METRICS:
                 reason = _rejection(candidate, short_stock, obj)
                 if reason:
                     log(f"Probe {steps} rejected for {obj}: {reason}")
