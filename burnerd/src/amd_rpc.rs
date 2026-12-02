@@ -179,6 +179,9 @@ enum Request {
         steps_down: [u8; 5],
         expected_sclk_max_mhz: Option<i32>,
         target_sclk_max_mhz: Option<i32>,
+        // A global undervolt held under the trials, as in a chained Auto UV run.
+        expected_offset_mv: Option<i32>,
+        target_offset_mv: Option<i32>,
         temporary: bool,
     },
     #[serde(rename = "amd_release_offset")]
@@ -745,6 +748,8 @@ fn execute(
         steps_down,
         expected_sclk_max_mhz,
         target_sclk_max_mhz,
+        expected_offset_mv,
+        target_offset_mv,
         temporary,
         ..
     } = &request
@@ -761,12 +766,19 @@ fn execute(
             expected_sclk_max_mhz.is_some() == target_sclk_max_mhz.is_some(),
             "Supply the expected and target reference-trial core ceiling together"
         );
+        ensure!(
+            expected_offset_mv.is_some() == target_offset_mv.is_some(),
+            "Supply the expected and target reference-trial voltage offset together"
+        );
         let core = expected_sclk_max_mhz.zip(*target_sclk_max_mhz);
+        let offset = expected_offset_mv.zip(*target_offset_mv);
         let lease = match leases.active.entry(device) {
             std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::btree_map::Entry::Vacant(e) => {
                 ensure!(
-                    *steps_down == [0; 5] && expected_sclk_max_mhz == target_sclk_max_mhz,
+                    *steps_down == [0; 5]
+                        && expected_sclk_max_mhz == target_sclk_max_mhz
+                        && expected_offset_mv == target_offset_mv,
                     "Acquire firmware reference trials using zero steps first"
                 );
                 let dir = File::open(e.key())?;
@@ -782,7 +794,15 @@ fn execute(
             .references
             .as_mut()
             .context("GPU leased for an offset scan")?;
-        let refs = match trial.set(&target, *expected_references_q2, *steps_down, core) {
+        let changed = trial
+            .set(&target, *expected_references_q2, *steps_down, core)
+            .and_then(|refs| {
+                if let Some((expected, mv)) = offset {
+                    trial.hold_offset(&target, expected, mv)?;
+                }
+                Ok(refs)
+            });
+        let refs = match changed {
             Ok(refs) => refs,
             Err(error) => {
                 if trial.pending_recovery() {
@@ -795,7 +815,7 @@ fn execute(
                 return Err(error);
             }
         };
-        let mut reply = json!({"pci_bus_id":bdf.to_ascii_lowercase(),"references_q2":refs});
+        let mut reply = json!({"pci_bus_id":bdf.to_ascii_lowercase(),"references_q2":refs,"offset_mv":trial.offset()});
         if let Some(clock) = trial.core() {
             reply["sclk_max_mhz"] = json!(clock);
         }
@@ -816,7 +836,7 @@ fn execute(
             .expect("existing firmware lease");
         restore(lease, lact, write)?;
         let trial = lease.references.as_ref().expect("firmware lease");
-        let mut reply = json!({"pci_bus_id":bdf.to_ascii_lowercase(),"references_q2":trial.original_references()});
+        let mut reply = json!({"pci_bus_id":bdf.to_ascii_lowercase(),"references_q2":trial.original_references(),"offset_mv":trial.offset()});
         if let Some(clock) = trial.core() {
             reply["sclk_max_mhz"] = json!(clock);
         }
@@ -1547,6 +1567,59 @@ mod tests {
     }
 
     #[test]
+    fn reference_lease_holds_a_global_offset_and_restores_it_on_release() {
+        use crate::gpu::amdgpu::references::tests::{fixture, use_simulated_offset, Q2};
+        let root = tempfile::tempdir().unwrap();
+        let d = root.path().join(BDF);
+        let original = fixture(&d);
+        let (_, peer) = UnixStream::pair().unwrap();
+        if matches!(
+            getsockopt(&peer, PeerPidfd),
+            Err(nix::errno::Errno::ENOPROTOOPT)
+        ) {
+            return;
+        }
+        let mut leases = Leases {
+            active: BTreeMap::new(),
+            monitor_running: false,
+            shutting_down: false,
+        };
+        let request = |expected, target| Request::SetReferences {
+            pci_bus_id: BDF.into(),
+            expected_references_q2: Q2,
+            steps_down: [0; 5],
+            expected_sclk_max_mhz: None,
+            target_sclk_max_mhz: None,
+            expected_offset_mv: expected,
+            target_offset_mv: target,
+            temporary: true,
+        };
+        let run = |leases: &mut Leases, req| {
+            execute(leases, &peer, req, root.path(), false, write_voltage)
+        };
+        // Acquisition captures the starting offset; the undervolt follows.
+        assert!(run(&mut leases, request(Some(0), Some(-20))).is_err());
+        assert!(run(&mut leases, request(Some(0), None)).is_err());
+        assert_eq!(
+            run(&mut leases, request(Some(0), Some(0))).unwrap()["offset_mv"],
+            json!(0)
+        );
+        let lease = leases.active.get_mut(&d).unwrap();
+        use_simulated_offset(lease.references.as_mut().unwrap());
+        assert_eq!(
+            run(&mut leases, request(Some(0), Some(-20))).unwrap()["offset_mv"],
+            json!(-20)
+        );
+        assert_eq!(amdgpu::read_table(&d).unwrap().offset_mv, Some(-20));
+        let reply = run(&mut leases, release()).unwrap();
+        assert_eq!(reply["offset_mv"], json!(0));
+        assert_eq!(reply["references_q2"], json!(Q2));
+        assert_eq!(amdgpu::read_table(&d).unwrap().offset_mv, Some(0));
+        assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
+        assert!(leases.active.is_empty());
+    }
+
+    #[test]
     fn reference_lease_excludes_offset_writes_and_restores_on_owner_death() {
         use crate::gpu::amdgpu::references::tests::{fixture, Q2};
         let root = tempfile::tempdir().unwrap();
@@ -1570,6 +1643,8 @@ mod tests {
             steps_down: steps,
             expected_sclk_max_mhz: None,
             target_sclk_max_mhz: None,
+            expected_offset_mv: None,
+            target_offset_mv: None,
             temporary: true,
         };
         let mut run = |req| execute(&mut leases, &peer, req, root.path(), false, write_voltage);
@@ -1623,6 +1698,8 @@ mod tests {
             steps_down: steps,
             expected_sclk_max_mhz: expected,
             target_sclk_max_mhz: target,
+            expected_offset_mv: None,
+            target_offset_mv: None,
             temporary: true,
         };
         for (start, end) in [

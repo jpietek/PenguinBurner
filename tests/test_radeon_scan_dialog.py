@@ -499,3 +499,19 @@ def test_curve_controls_launch_and_confirm_the_selected_board_and_clock(
         setting += " and core clock"
         assert ("core offset +0 MHz" if six else "core ceiling 2516 MHz") in report
     assert f"Starting {setting} {'restored' if readback_ok else 'could not be confirmed'}." in report
+
+
+def test_chained_result_reports_the_calibration_stage():
+    base = {"verified_offset_mv": -10, "verification": "both", "profile": "efficiency"}
+    plain = _verified_result(base, vram_requested=False)
+    assert "\n" not in plain
+    refs = [743.75, 850, 950, 1050, 1200]
+    stage = {"measured_profiles": {"efficiency": {"references_mv": refs, "stock_fallback": False}}}
+    assert _verified_result({**base, "calibration": stage}, vram_requested=False) == (
+        plain + "\nFive-point calibration on top: Efficiency references "
+        "743.75, 850, 950, 1050, 1200 mV (temporary; restored after the scan)."
+    )
+    fallback = {"measured_profiles": {"efficiency": {"references_mv": refs, "stock_fallback": True}}}
+    assert "no measured gain" in _verified_result({**base, "calibration": fallback}, vram_requested=False)
+    failed = {**base, "calibration": {"error": "OpenCL failed"}}
+    assert _verified_result(failed, vram_requested=False).endswith("Five-point calibration: OpenCL failed")

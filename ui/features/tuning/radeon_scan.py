@@ -44,6 +44,7 @@ class CardScan:
     curve_boost: int | None = None
     vram_enabled: bool = False
     vram_boost: int | None = None
+    fine_tune: bool = True
     notes: str = ""
     run_plan: str = ""
     output: str = ""
@@ -56,6 +57,15 @@ class CardScan:
     @property
     def calibration(self) -> bool:
         return self.profile in ("five-zone", "six-zone")
+
+    @property
+    def chained(self) -> bool:
+        """Efficiency and Performance continue with five-point calibration on an RX 6600 XT."""
+        return (
+            not self.calibration
+            and len(self.card.get("calibration_references_mv") or ()) == 5
+            and bool(self.card.get("can_test_references"))
+        )
 
     @property
     def vram_bound(self) -> int:
@@ -71,6 +81,30 @@ def _identity(card: dict):
 
 
 def _verified_result(result: dict, *, vram_requested: bool) -> str:
+    return _scan_result(result, vram_requested=vram_requested) + _calibration_summary(
+        result.get("calibration")
+    )
+
+
+def _calibration_summary(stage: object) -> str:
+    """One line for the five-point stage of a chained RX 6600 XT run."""
+    if not isinstance(stage, dict):
+        return ""
+    problem = stage.get("error") or stage.get("skipped")
+    if problem:
+        return f"\nFive-point calibration: {problem}"
+    row = (stage.get("measured_profiles") or {}).get("efficiency") or {}
+    refs = row.get("references_mv") or ()
+    if row.get("stock_fallback") or not refs:
+        return "\nFive-point calibration found no measured gain over the global offset."
+    return (
+        "\nFive-point calibration on top: Efficiency references "
+        + ", ".join(f"{mv:g}" for mv in refs)
+        + " mV (temporary; restored after the scan)."
+    )
+
+
+def _scan_result(result: dict, *, vram_requested: bool) -> str:
     offset = result.get("verified_offset_mv")
     mode = result.get("verification")
     profile = result.get("profile")
@@ -206,6 +240,14 @@ class RadeonScanDialog(W.QDialog):
         form.addRow("Max core increase", self.curve_boost)
         self.tune_vram = W.QCheckBox("Scan VRAM ceiling")
         form.addRow(self.tune_vram)
+        self.fine_tune = W.QCheckBox(
+            "Then fine-tune five calibration points · experimental"
+        )
+        self.fine_tune.setToolTip(
+            "Holds the verified global offset and lowers each firmware voltage reference "
+            "where measurements show a gain. Uncheck to skip."
+        )
+        form.addRow(self.fine_tune)
         self.vram_boost = W.QSpinBox()
         self.vram_boost.setPrefix("+")
         self.vram_boost.setSuffix(" MHz")
@@ -268,6 +310,7 @@ class RadeonScanDialog(W.QDialog):
         self.test_curve_clock.toggled.connect(self.update_plan)
         self.curve_boost.valueChanged.connect(self.update_plan)
         self.tune_vram.toggled.connect(self.update_plan)
+        self.fine_tune.toggled.connect(self.update_plan)
         self.floor.valueChanged.connect(self.update_plan)
         self.step.currentIndexChanged.connect(self.update_plan)
         self.boost.valueChanged.connect(self.update_plan)
@@ -373,6 +416,7 @@ class RadeonScanDialog(W.QDialog):
                 memory_room if record.vram_boost is None else record.vram_boost
             )
             self.tune_vram.setChecked(record.vram_enabled and memory_room > 0)
+            self.fine_tune.setChecked(record.fine_tune)
             self.notes.setText(record.notes)
         else:
             self.notes.clear()
@@ -410,6 +454,8 @@ class RadeonScanDialog(W.QDialog):
                 self.vram_boost.value(),
             )
             record.vram_enabled = self.tune_vram.isChecked()
+            record.fine_tune = self.fine_tune.isChecked()
+            self.form.setRowVisible(self.fine_tune, record.chained)
             performance = record.profile == "performance"
             reference_mode = record.calibration
             core_option = reference_mode and self.curve_boost.maximum() > 0
@@ -561,6 +607,11 @@ class RadeonScanDialog(W.QDialog):
                         f" VRAM then climbs in 25 MHz steps up to {memory_steps[-1]} driver MHz (+{record.vram_bound} MHz). "
                         "The final core, voltage and memory combination is verified together."
                     )
+                if record.chained and record.fine_tune:
+                    plan += (
+                        "\nThen hold the verified offset and fine-tune five calibration points at the original"
+                        " core ceiling: up to about 102 more minutes of OpenCL and Quake II RTX."
+                    )
                 plan += " The scan restores the starting settings."
                 self.plan_valid = True
             except (RuntimeError, ValueError, OSError) as exc:
@@ -638,6 +689,8 @@ class RadeonScanDialog(W.QDialog):
         command.extend(["--amd-profile", record.profile])
         if record.vram_bound:
             command.extend(["--amd-vram-boost-mhz", str(record.vram_bound)])
+        if record.chained and not record.fine_tune:
+            command.append("--amd-skip-calibration")
         command.extend(["--amd-verify", "both"])
         record.run_plan = self.plan_report(record)
         record.output = ""

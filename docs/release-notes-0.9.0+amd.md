@@ -60,9 +60,11 @@ On desktop Navi 23, device `1002:73ff` revisions `c1` (RX 6600 XT) and `c7` (RX 
 
 On an RX 6600 XT with a recognized per-part PowerPlay table, the Radeon dialog and `--amd-status` display its five current firmware voltage references in mV. These five numbers are inputs to the board’s per-part DFLL droop model. The scan requires that the table selects DFLL as the graphics clock source. The values come from the selected board and may differ from factory settings.
 
-### Optional RX 6600 XT five-point scan
+### RX 6600 XT five-point calibration
 
-The default scan uses the global OverDrive offset. Choose **Five-point calibration · experimental** only for the separate PowerPlay reference experiment, or run:
+On an RX 6600 XT with a recognized per-part PowerPlay table, Efficiency and Performance continue with a second stage after the global scan. The daemon holds the verified global offset and the scan fine-tunes the five calibration references on top of it at the original core ceiling. It restores the original table and offset afterwards and adds the measurements to the same report under `calibration`. A calibration failure leaves the verified global result intact. Uncheck **Then fine-tune five calibration points** or add `--amd-skip-calibration` to skip the stage. Combining the calibrated points with a raised core ceiling is not verified yet.
+
+To run the calibration alone at the starting offset, choose **Five-point calibration · experimental** or run:
 
 ```sh
 pburn-cli --amd-plan --amd-profile five-zone

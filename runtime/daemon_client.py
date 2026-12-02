@@ -179,6 +179,7 @@ def amd_set_offset(
 def amd_set_references(
     pci_bus_id: str, expected_q2: tuple[int, ...], steps_down: tuple[int, ...], *,
     expected_sclk_max_mhz: int | None = None, target_sclk_max_mhz: int | None = None,
+    expected_offset_mv: int | None = None, target_offset_mv: int | None = None,
 ) -> dict[str, Any]:
     """Lease the selected card and stage a bounded change to its calibration references."""
     payload = {"method": "amd_set_references", "pci_bus_id": pci_bus_id,
@@ -187,6 +188,11 @@ def amd_set_references(
         raise ValueError("Both expected and target core ceilings are required")
     if target_sclk_max_mhz is not None:
         payload.update(expected_sclk_max_mhz=expected_sclk_max_mhz, target_sclk_max_mhz=target_sclk_max_mhz)
+    if (expected_offset_mv is None) != (target_offset_mv is None):
+        raise ValueError("Both expected and target voltage offsets are required")
+    if target_offset_mv is not None:
+        # The daemon holds this global undervolt under the trials and restores the original on release.
+        payload.update(expected_offset_mv=expected_offset_mv, target_offset_mv=target_offset_mv)
     return daemon_payload_request(payload, socket_path=_resolved_socket_path(None), timeout_s=GPU_WRITE_TIMEOUT_S)
 
 

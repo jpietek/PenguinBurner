@@ -50,10 +50,18 @@ def scan(monkeypatch, tmp_path):
             state.update(values=BASE, offsets=OFFSETS, leased=False, release_count=state["release_count"] + 1)
             if "original_core" in state:
                 card[core_key] = state["original_core"]
+            if "original_offset" in state:
+                card["offset_mv"] = state["original_offset"]
         else:
             assert req["temporary"] is True
             if not state["leased"]:
                 state["original_core"] = card.get(core_key)
+                state["original_offset"] = card.get("offset_mv")
+            if "target_offset_mv" in req:
+                assert not six and req["expected_offset_mv"] == card["offset_mv"]
+                # Acquisition captures the starting offset before any change.
+                assert state["leased"] or req["target_offset_mv"] == req["expected_offset_mv"]
+                card["offset_mv"] = req["target_offset_mv"]
             if "target_" + reply_clock in req:
                 assert req["expected_" + reply_clock] == card[core_key]
                 card[core_key] = req["target_" + reply_clock]
@@ -69,6 +77,8 @@ def scan(monkeypatch, tmp_path):
                 )
             state["leased"] = True
         data = {"offsets_mv": list(state["offsets"])} if six else {"references_q2": list(state["values"])}
+        if not six:
+            data["offset_mv"] = card.get("offset_mv")
         return {"pci_bus_id": BDF, reply_clock: card.get(core_key), **data}
 
     @contextmanager
@@ -296,3 +306,37 @@ def test_five_zone_optional_core_uses_verified_efficiency_references(scan, monke
     assert result["fixed_curve_clock"]["sclk_max_mhz"] == 2516 and result["clock_trials"]
     assert result["restored_curve_core_mhz"] == card["sclk_max_mhz"] == 2491
     assert state["values"] == BASE and state["release_count"] == 1
+
+
+def test_chained_calibration_holds_the_global_offset_and_restores_it(scan, monkeypatch):
+    from runtime.support.amd_scan_diagnostics import amd_scan_diagnostics
+
+    state, card, requests = scan
+    card["offset_mv"] = 0
+    seen = []
+
+    def algorithm(original_q2, *, set_steps, measure, log, journal_path):
+        seen.append(card["offset_mv"])
+        set_steps((0, 1, 0, 0, 0))
+        seen.append(card["offset_mv"])
+        return {"measured_profiles": {}, "region_trials": []}
+
+    monkeypatch.setattr(amd_references, "run_reference_scan", algorithm)
+    with amd_scan_diagnostics() as diag:
+        report = amd_references.calibrate_references(
+            card.copy(), diag, lact_active=False, global_offset_mv=-10
+        )
+    assert report is not None and report["held_global_offset_mv"] == -10
+    assert seen == [-10, -10]
+    assert card["offset_mv"] == 0 and not state["leased"]
+    held = [
+        (r["expected_offset_mv"], r["target_offset_mv"])
+        for r in requests
+        if r["method"] == "amd_set_references"
+    ]
+    assert held[:2] == [(0, 0), (0, -10)]
+    assert all(pair == (-10, -10) for pair in held[2:])
+    with pytest.raises(ValueError, match="boundary"):
+        amd_references.calibrate_references(
+            card, None, lact_active=False, profile="six-zone", global_offset_mv=-10
+        )

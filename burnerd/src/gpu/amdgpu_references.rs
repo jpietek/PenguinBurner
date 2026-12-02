@@ -30,6 +30,13 @@ pub fn decode(table: &[u8]) -> Option<References> {
     (refs[0] > 0 && refs.windows(2).all(|p| p[0] < p[1])).then_some(refs)
 }
 
+/// A recorded trial reference is the original lowered by whole steps within the cap.
+fn trial_depth(start: u16, value: u16) -> bool {
+    start
+        .checked_sub(value)
+        .is_some_and(|d| d % 25 == 0 && d / 25 <= u16::from(MAX_STEPS))
+}
+
 fn hwmon(device: &Path) -> Result<PathBuf> {
     for entry in fs::read_dir(device.join("hwmon"))? {
         let path = entry?.path();
@@ -204,6 +211,16 @@ fn core_writer() -> CoreWriter {
     }
 }
 
+type OffsetWriter = fn(&Path, i32) -> Result<()>;
+fn offset_writer() -> OffsetWriter {
+    |device, mv| {
+        let path = device.join(OD);
+        fs::write(&path, format!("vo {mv}\n"))?;
+        fs::write(path, "c\n")?;
+        Ok(())
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Trial {
     #[serde(skip)]
@@ -217,8 +234,16 @@ pub struct Trial {
     owned_core: Option<i32>,
     // A sysfs write that reports failure can leave an invisible staged clock.
     previous_core: Option<i32>,
+    // Global voltage offset held under the trial, such as a verified global
+    // undervolt. Each table upload drops it to the captured value first.
+    #[serde(default)]
+    owned_offset: i32,
+    #[serde(default)]
+    previous_offset: Option<i32>,
     #[serde(skip, default = "core_writer")]
     write_core: CoreWriter,
+    #[serde(skip, default = "offset_writer")]
+    write_offset: OffsetWriter,
 }
 
 impl Trial {
@@ -259,8 +284,11 @@ impl Trial {
         Ok(Self {
             owned_core: core,
             previous_core: None,
+            owned_offset: controls.clocks.offset_mv,
+            previous_offset: None,
             record: None,
             write_core: core_writer(),
+            write_offset: offset_writer(),
             owned: original.clone(),
             original,
             previous: None,
@@ -273,10 +301,13 @@ impl Trial {
         self.controls.clocks
     }
     pub fn pending_recovery(&self) -> bool {
-        self.previous.is_some() || self.previous_core.is_some()
+        self.previous.is_some() || self.previous_core.is_some() || self.previous_offset.is_some()
     }
     pub fn core(&self) -> Option<i32> {
         self.owned_core
+    }
+    pub fn offset(&self) -> i32 {
+        self.owned_offset
     }
     pub(crate) fn validate_recovery_image(&self) -> Result<()> {
         let baseline =
@@ -289,7 +320,7 @@ impl Trial {
                     && baseline
                         .iter()
                         .zip(refs)
-                        .all(|(start, v)| matches!(start.checked_sub(v), Some(0 | 25 | 50))),
+                        .all(|(start, v)| trial_depth(*start, v)),
                 "Recorded PowerPlay table contains changes outside the trial references"
             );
         }
@@ -316,10 +347,16 @@ impl Trial {
         if let Some(mhz) = self.owned_core {
             allowed.clocks.sclk_max_mhz = Some(mhz);
         }
+        allowed.clocks.offset_mv = self.owned_offset;
         let mut previous = allowed.clone();
         previous.clocks.sclk_max_mhz = self.previous_core;
+        let mut previous_offset = allowed.clone();
+        if let Some(mv) = self.previous_offset {
+            previous_offset.clocks.offset_mv = mv;
+        }
         if controls != allowed
             && controls != previous
+            && controls != previous_offset
             && self.observed_after_reset.as_ref() != Some(&controls)
         {
             return Err(ControlChanged(
@@ -395,6 +432,42 @@ impl Trial {
         self.checkpoint()
     }
 
+    fn set_offset(&mut self, device: &Path, target: i32) -> Result<()> {
+        let (_, before) = self.precheck(device)?;
+        if self.previous_offset.is_none() && self.owned_offset == target {
+            return Ok(());
+        }
+        ensure!(
+            read_table(device)?.permits(target),
+            "Reference trial voltage offset {target} mV is outside the allowed range"
+        );
+        self.previous_offset = Some(before.clocks.offset_mv);
+        self.owned_offset = target;
+        self.checkpoint()?;
+        (self.write_offset)(device, target)?;
+        let (_, after) = self.precheck(device)?;
+        ensure!(
+            after.clocks.offset_mv == target,
+            "Reference trial voltage offset readback differs after commit"
+        );
+        self.previous_offset = None;
+        self.checkpoint()
+    }
+
+    /// Hold a global undervolt under the calibration trials; release restores the captured one.
+    pub fn hold_offset(&mut self, device: &Path, expected: i32, target: i32) -> Result<()> {
+        ensure!(
+            !self.pending_recovery(),
+            "Release and restore the pending PowerPlay trial before another change"
+        );
+        ensure!(
+            expected == self.owned_offset,
+            "Missing or stale expected reference trial voltage offset"
+        );
+        ensure!(target <= 0, "Reference trials only hold an undervolt offset");
+        self.set_offset(device, target)
+    }
+
     pub fn set(
         &mut self,
         device: &Path,
@@ -443,10 +516,15 @@ impl Trial {
         let references = decode(&next)
             .context("Steps must preserve positive strictly increasing reference voltages")?;
         if live != next {
+            let held = self.owned_offset;
             if self.owned_core.is_some() {
                 self.set_core(device, original_core)?;
             }
+            // The upload's SMU reset re-applies the captured controls; restage our
+            // offset only after the new table has been verified.
+            self.set_offset(device, self.controls.clocks.offset_mv)?;
             self.upload(device, live, next, write_table)?;
+            self.set_offset(device, held)?;
         }
         if let Some((_, target)) = core {
             self.set_core(device, target)?;
@@ -484,6 +562,13 @@ impl Trial {
                     }
                     self.owned_core = observed_core;
                 }
+                let observed_offset = observed.clocks.offset_mv;
+                if observed_offset == self.owned_offset
+                    || Some(observed_offset) == self.previous_offset
+                {
+                    adopted.clocks.offset_mv = self.controls.clocks.offset_mv;
+                }
+                self.owned_offset = observed_offset;
                 let mut others = adopted.clone();
                 others.cap = self.controls.cap;
                 if others != self.controls {
@@ -505,7 +590,9 @@ impl Trial {
         let restore_core = self.owned_core.is_some()
             && (self.owned_core != self.controls.clocks.sclk_max_mhz
                 || self.previous_core.is_some());
-        if !self.pending_recovery() && live == self.original && !restore_core {
+        let restore_offset =
+            self.owned_offset != self.controls.clocks.offset_mv || self.previous_offset.is_some();
+        if !self.pending_recovery() && live == self.original && !restore_core && !restore_offset {
             return cap_notice.map_or(Ok(()), |msg| Err(ControlChanged(msg).into()));
         }
         if lact {
@@ -522,6 +609,9 @@ impl Trial {
                     .sclk_max_mhz
                     .context("Missing original core ceiling")?,
             )?;
+        }
+        if restore_offset {
+            self.set_offset(device, self.controls.clocks.offset_mv)?;
         }
         if self.previous.is_some() || live != self.original {
             self.upload(device, live, self.original.clone(), write_table)?;
@@ -596,6 +686,73 @@ pub(crate) mod tests {
         trial.write_core = simulate_clock;
     }
 
+    pub fn simulate_offset(device: &Path, mv: i32) -> Result<()> {
+        let path = device.join(OD);
+        let before = read_table(device)?
+            .offset_mv
+            .context("Missing simulated offset")?;
+        let text = fs::read_to_string(&path)?;
+        fs::write(
+            path,
+            text.replacen(
+                &format!("OD_VDDGFX_OFFSET:\n{before}mV"),
+                &format!("OD_VDDGFX_OFFSET:\n{mv}mV"),
+                1,
+            ),
+        )?;
+        Ok(())
+    }
+
+    pub fn use_simulated_offset(trial: &mut Trial) {
+        trial.write_offset = simulate_offset;
+    }
+
+    #[test]
+    fn held_global_offset_is_restaged_around_uploads_and_restored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let original = fixture(d);
+        let mut trial = Trial::acquire(d, Q2, None).unwrap();
+        trial.write_offset = |device, mv| {
+            let log = device.join("offset_log");
+            let before = fs::read_to_string(&log).unwrap_or_default();
+            fs::write(log, format!("{before}{mv}\n"))?;
+            simulate_offset(device, mv)
+        };
+        assert!(trial.hold_offset(d, -5, -20).is_err());
+        assert!(trial.hold_offset(d, 0, -31).is_err());
+        trial.hold_offset(d, 0, -20).unwrap();
+        assert_eq!(read_table(d).unwrap().offset_mv, Some(-20));
+        let refs = trial.set(d, Q2, [0, 1, 0, 0, 0], None).unwrap();
+        assert_eq!(decode(&fs::read(d.join("pp_table")).unwrap()), Some(refs));
+        assert_eq!(read_table(d).unwrap().offset_mv, Some(-20));
+        // The offset drops to its captured value for the upload and returns after it.
+        assert_eq!(
+            fs::read_to_string(d.join("offset_log")).unwrap(),
+            "-20\n0\n-20\n"
+        );
+        trial.restore(d, false).unwrap();
+        assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
+        assert_eq!(read_table(d).unwrap().offset_mv, Some(0));
+        assert!(!trial.pending_recovery());
+    }
+
+    #[test]
+    fn external_offset_change_restores_the_table_and_keeps_the_new_offset() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let original = fixture(d);
+        let mut trial = Trial::acquire(d, Q2, None).unwrap();
+        use_simulated_offset(&mut trial);
+        trial.hold_offset(d, 0, -20).unwrap();
+        trial.set(d, Q2, [0, 1, 0, 0, 0], None).unwrap();
+        simulate_offset(d, -10).unwrap();
+        assert!(trial.restore(d, false).unwrap_err().is::<ControlChanged>());
+        assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
+        assert_eq!(read_table(d).unwrap().offset_mv, Some(-10));
+        trial.restore(d, false).unwrap();
+    }
+
     #[test]
     fn ambiguous_staged_clock_retries_even_when_original_still_reads_back() {
         let tmp = tempfile::tempdir().unwrap();
@@ -630,6 +787,8 @@ pub(crate) mod tests {
         assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
         let refs = trial.set(d, Q2, [0, MAX_STEPS, 0, 0, 0], None).unwrap();
         assert_eq!(refs[1], Q2[1] - 25 * u16::from(MAX_STEPS));
+        // A daemon restart at the deepest step must still accept the recovery image.
+        trial.validate_recovery_image().unwrap();
         trial.restore(d, false).unwrap();
         assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);
     }

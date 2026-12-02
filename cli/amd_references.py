@@ -35,8 +35,41 @@ def run_reference_command(
     profile: str = "five-zone",
     boost_mhz: int | None = None,
 ) -> int:
+    report = calibrate_references(
+        card, diag, lact_active=lact_active, profile=profile, boost_mhz=boost_mhz
+    )
+    if report is not None:
+        print(json.dumps(report, indent=2), flush=True)
+    return 0
+
+
+def references_available(card: dict[str, Any], *, lact_active: bool) -> bool:
+    """Whether a five-point calibration stage can run on this card right now."""
+    return (
+        len(card.get("calibration_references_mv") or ()) == 5
+        and bool(card.get("can_test_references"))
+        and not lact_active
+    )
+
+
+def calibrate_references(
+    card: dict[str, Any],
+    diag: AmdScanDiagnostics | None,
+    *,
+    lact_active: bool,
+    profile: str = "five-zone",
+    boost_mhz: int | None = None,
+    global_offset_mv: int | None = None,
+) -> dict[str, Any] | None:
+    """Run the calibration trials and return the report; print only the plan without diagnostics.
+
+    ``global_offset_mv`` holds a verified global undervolt under five-point trials, as the
+    second stage of a chained Auto UV run. The daemon restores the original offset on release.
+    """
     pci = card["pci_bus_id"]
     six = profile == "six-zone"
+    if six and global_offset_mv is not None:
+        raise ValueError("Six-point tuning sets its own boundary offsets.")
     references: tuple[float, ...] = tuple(card.get("calibration_references_mv") or ())
     boundaries = card.get("voltage_boundaries") or []
     if six:
@@ -77,9 +110,11 @@ def run_reference_command(
         f"{'signed boundary offsets' if six else 'calibration references'} {list(original if six else references)} mV.\n"
         f"{calibration_plan(profile, card, clock_target)}"
     )
+    if global_offset_mv is not None:
+        plan += f"\nHold the verified global offset {global_offset_mv:+d} mV under every trial; release restores the original."
     if diag is None:
         print(plan, flush=True)
-        return 0
+        return None
     diag.log(plan)
     board = card["board_id"]
     core_key = card.get("boundary_core_key") if six else "sclk_max_mhz"
@@ -131,6 +166,9 @@ def run_reference_command(
             raise RuntimeError("LACT took control during calibration.")
         diag.log(f"Readback {pci} {vector} {units}; core {live.get(core_key)} MHz")
 
+    # Acquire at the starting offset, then hold the global result for every trial.
+    offset_target = controls.get("offset_mv")
+
     def set_pair(values, core=None):
         nonlocal expected
         if start_core is not None and core is None:
@@ -152,18 +190,23 @@ def run_reference_command(
                 expected_core_mhz=current if core is not None else None,
                 target_core_mhz=core,
             )
-        elif core is None:
-            reply = amd_set_references(pci, expected, values)
         else:
-            reply = amd_set_references(
-                pci,
-                expected,
-                values,
-                expected_sclk_max_mhz=current,
-                target_sclk_max_mhz=core,
-            )
+            held = {}
+            if global_offset_mv is not None:
+                held = {
+                    "expected_offset_mv": controls["offset_mv"],
+                    "target_offset_mv": offset_target,
+                }
+            clock = {}
+            if core is not None:
+                clock = {"expected_sclk_max_mhz": current, "target_sclk_max_mhz": core}
+            reply = amd_set_references(pci, expected, values, **clock, **held)
         if reply.get("pci_bus_id") != pci or tuple(reply.get(data_field, ())) != target:
             raise RuntimeError(f"Unexpected calibration response on {pci}: {reply}")
+        if global_offset_mv is not None:
+            if reply.get("offset_mv") != offset_target:
+                raise RuntimeError(f"Unexpected held voltage offset on {pci}: {reply}")
+            controls["offset_mv"] = offset_target
         if core is not None:
             if reply.get(reply_clock) != core or not core_key:
                 raise RuntimeError(f"Unexpected core clock response on {pci}: {reply}")
@@ -206,6 +249,10 @@ def run_reference_command(
     try:
         try:
             set_pair(initial_request, start_core)
+            if global_offset_mv is not None:
+                offset_target = global_offset_mv
+                diag.log(f"Holding global offset {global_offset_mv:+d} mV on {pci}")
+                set_pair(initial_request, start_core)
         except (RuntimeError, OSError, ValueError, KeyboardInterrupt):
             # The daemon may have acquired a lease before the reply was interrupted.
             try:
@@ -284,6 +331,12 @@ def run_reference_command(
                         f"Could not confirm original core clock on {pci}: {reply}"
                     )
                 controls[core_key] = start_core
+            if global_offset_mv is not None:
+                if reply.get("offset_mv") != card.get("offset_mv"):
+                    raise RuntimeError(
+                        f"Could not confirm the original voltage offset on {pci}: {reply}"
+                    )
+                controls["offset_mv"] = offset_target = card.get("offset_mv")
             expected = original
             verify()
     finally:
@@ -298,8 +351,8 @@ def run_reference_command(
         else references,
         "restored_curve_core_mhz": start_core,
         "curve_core_key": core_key if start_core is not None else None,
+        "held_global_offset_mv": global_offset_mv,
         "kernel": platform.release(),
     }
     diag.log("Final result " + json.dumps(report))
-    print(json.dumps(report, indent=2), flush=True)
-    return 0
+    return report

@@ -385,3 +385,57 @@ def test_signed_socket_arguments_reject_mixed_dialects_and_partial_cas(radeon, k
     with pytest.raises(ValueError):
         daemon_client.amd_set_offset(PCI, -10, expected_offset_mv=-5, **kwargs)
     assert not radeon.requests
+
+
+@pytest.fixture
+def rx6600xt(radeon, monkeypatch):
+    radeon.card.update(
+        calibration_references_mv=[750, 850, 950, 1050, 1200], can_test_references=True
+    )
+    calls = []
+
+    def calibrate(card, diag, *, lact_active, global_offset_mv=None, **_kwargs):
+        # Stage 2 starts only after the global lease restored the card.
+        assert not radeon.lease_active and card["offset_mv"] == START["offset_mv"]
+        calls.append((diag is None, global_offset_mv))
+        if radeon.calibration_error:
+            raise RuntimeError(radeon.calibration_error)
+        return None if diag is None else {"held_global_offset_mv": global_offset_mv}
+
+    radeon.calibration_error = None
+    monkeypatch.setattr(amd, "calibrate_references", calibrate)
+    return radeon, calls
+
+
+def test_rx6600xt_fine_tunes_calibration_on_the_verified_global_offset(rx6600xt, capsys):
+    radeon, calls = rx6600xt
+    assert run("--amd-auto-uv", PCI) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["verified_offset_mv"] == -10
+    assert result["calibration"] == {"held_global_offset_mv": -10}
+    assert calls == [(False, -10)]
+    radeon.assert_released()
+
+
+def test_skip_flag_or_failed_stage_keeps_the_global_result(rx6600xt, capsys):
+    radeon, calls = rx6600xt
+    assert run("--amd-auto-uv", PCI, "--amd-skip-calibration") == 0
+    assert json.loads(capsys.readouterr().out)["calibration"] is None
+    assert calls == []
+    radeon.calibration_error = "OpenCL failed at reference 2"
+    assert run("--amd-auto-uv", PCI) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["verified_offset_mv"] == -10
+    assert result["calibration"] == {"error": "OpenCL failed at reference 2"}
+    with pytest.raises(SystemExit):
+        run("--amd-status", "--amd-skip-calibration")
+
+
+def test_plan_previews_the_calibration_stage_without_writes(rx6600xt, capsys):
+    radeon, calls = rx6600xt
+    assert run("--amd-plan", PCI) == 0
+    assert "Stage 2: hold the verified global offset" in capsys.readouterr().out
+    assert calls == [(True, None)]
+    assert run("--amd-plan", PCI, "--amd-skip-calibration") == 0
+    assert "Stage 2" not in capsys.readouterr().out
+    assert {q["method"] for q in radeon.requests} == {"amd_status"}

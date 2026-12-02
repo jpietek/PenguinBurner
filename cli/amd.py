@@ -10,6 +10,11 @@ from contextlib import nullcontext
 from dataclasses import asdict
 
 from auto_uv import amd_sweep
+from cli.amd_references import (
+    calibrate_references,
+    references_available,
+    run_reference_command,
+)
 from runtime.daemon_client import amd_release_offset, amd_set_offset, amd_status
 from runtime.support.amd_scan_diagnostics import amd_scan_diagnostics
 from stability.amd_opencl import check_amd_opencl
@@ -80,6 +85,11 @@ def add_amd_arguments(parser):
         choices=("both",),
         help="Final verification requires both OpenCL and Q2RTX.",
     )
+    parser.add_argument(
+        "--amd-skip-calibration",
+        action="store_true",
+        help="On a supported RX 6600 XT, skip the five-point calibration that follows the global scan.",
+    )
 
 
 def _selected_card(status, pci_bus_id):
@@ -100,6 +110,28 @@ def _selected_card(status, pci_bus_id):
     )
 
 
+def _calibration_stage(pci, card, diag, offset_mv, *, enabled):
+    """Stage 2 of a chained RX 6600 XT run: five-point calibration on the global result."""
+    if not enabled:
+        return None
+    try:
+        status = amd_status()
+        current = _selected_card(status, pci)
+        lact = bool(status.get("lact_active"))
+        if current.get("board_id") != card["board_id"]:
+            raise RuntimeError(f"The Radeon board at {pci} changed during the scan.")
+        if not references_available(current, lact_active=lact):
+            reason = current.get("reference_reason") or "Five-point calibration is unavailable."
+            diag.log(f"Skipping five-point calibration: {reason}")
+            return {"skipped": reason}
+        diag.log(f"Stage 2: five-point calibration at the verified global offset {offset_mv:+d} mV")
+        return calibrate_references(current, diag, lact_active=lact, global_offset_mv=offset_mv)
+    except (RuntimeError, OSError, ValueError) as exc:
+        # The daemon restores the table and offset; the verified global result stands.
+        diag.log(f"Five-point calibration stopped: {exc}")
+        return {"error": str(exc)}
+
+
 def dispatch_amd(argv):
     parser = argparse.ArgumentParser(prog="pburn-cli", allow_abbrev=False)
     add_amd_arguments(parser)
@@ -108,6 +140,7 @@ def dispatch_amd(argv):
         if (
             not args.amd_status
             or args.amd_vram_max
+            or args.amd_skip_calibration
             or any(
                 v is not None
                 for v in (
@@ -150,9 +183,10 @@ def _run(args, diag):
             f"Detected {len(status['cards'])} Radeon device(s); LACT active={status.get('lact_active')}; selected {json.dumps(public)}"
         )
     if args.amd_profile in ("five-zone", "six-zone"):
-        from cli.amd_references import run_reference_command
         if any(value is not None for value in (args.amd_step_mv, args.amd_floor_mv, args.amd_vram_boost_mhz)) or args.amd_vram_max:
             raise ValueError("Calibration uses its own voltage trials. Remove global offset and VRAM options.")
+        if args.amd_skip_calibration:
+            raise ValueError("--amd-skip-calibration applies to the Efficiency and Performance scans.")
         return run_reference_command(card, diag, lact_active=status.get("lact_active", False), profile=args.amd_profile, boost_mhz=args.amd_core_boost_mhz)
     profile = args.amd_profile or (
         "performance"
@@ -219,8 +253,19 @@ def _run(args, diag):
         else "VRAM ceiling unchanged.",
         "Final verification requires OpenCL and Q2RTX on the selected Radeon.",
     ]
+    # On a supported RX 6600 XT the global result is fine-tuned per voltage region.
+    calibrate = not args.amd_skip_calibration and references_available(
+        card, lact_active=bool(status.get("lact_active"))
+    )
+    if calibrate:
+        plan.append(
+            "Stage 2: hold the verified global offset and fine-tune five calibration points at the "
+            "original core ceiling (skip with --amd-skip-calibration)."
+        )
     if diag is None:
         print("\n".join(plan), flush=True)
+        if calibrate:
+            calibrate_references(card, None, lact_active=False)
         return 0
     for line in plan:
         diag.log(line)
@@ -383,6 +428,9 @@ def _run(args, diag):
         "restored_settings": restored,
         "step_mv": step,
         "planned_offsets_mv": list(offsets),
+        "calibration": _calibration_stage(
+            pci, card, diag, result.verified_offset_mv, enabled=calibrate
+        ),
     }
     diag.log("Final result " + json.dumps(report))
     print(json.dumps(report, indent=2), flush=True)
