@@ -205,7 +205,7 @@ def _rejection(row: dict, stock: dict, objective: str) -> str | None:
 def describe_reference_scan() -> str:
     return (
         f"Test five factory voltage references individually in 6.25 mV steps down to {_MAX_STEPS * _STEP_Q2 / 4:g} mV below their starting values, "
-        "stopping a reference at its first failure. "
+        "stopping a reference at its first failure and selecting it at least one step above its deepest pass. "
         "Each change temporarily uploads the board’s power table and reinitializes GPU power management. "
         "OpenCL and Q2RTX run for 60 s each per probe and 120 s each for full confirmation of the best probe per reference "
         "(about 14–102 minutes of workloads, plus startup and restoration). "
@@ -430,7 +430,8 @@ def run_reference_scan(
     }
     for i in sorted(set(range(5)) - covered):
         log(f"Reference {i + 1} stays at baseline: fewer than three stock samples")
-    best: dict[tuple[int, str], dict] = {}
+    qualified: dict[tuple[int, str], list[dict]] = {}
+    deepest_pass = dict.fromkeys(range(5), 0)
     for depth in _DEPTHS:
         for i in sorted(covered):
             steps = tuple(depth if n == i else 0 for n in range(5))
@@ -438,6 +439,7 @@ def run_reference_scan(
             if candidate is None:
                 covered.discard(i)
                 continue
+            deepest_pass[i] = depth
             if candidate["regions"][i]["sample_count"] < _MIN_SAMPLES:
                 covered.discard(i)
                 log(
@@ -451,11 +453,22 @@ def run_reference_scan(
                     log(f"Probe {steps} rejected for {obj}: {reason}")
                 else:
                     objectives.add(obj)
-                    if (i, obj) not in best or candidate[metric] > best[i, obj][metric]:
-                        best[i, obj] = candidate
+                    qualified.setdefault((i, obj), []).append(candidate)
             log(f"Probe {steps}: {'/'.join(sorted(objectives)) or 'no ranking gain'}")
-    # Confirm only the best probe per reference and objective; deeper probes
-    # still feed the dose response without doubling the full-length runs.
+    # Like the global scan's back-off, keep one step above the deepest pass:
+    # the edge itself passed only a 60 s probe. Confirm only the best remaining
+    # probe per reference and objective; all probes still feed the dose response.
+    best: dict[tuple[int, str], dict] = {}
+    for (i, obj), passing in qualified.items():
+        limit = deepest_pass[i] - 1
+        backed_off = [r for r in passing if r["steps_down"][i] <= limit]
+        if backed_off:
+            best[i, obj] = max(backed_off, key=lambda r, m=_METRICS[obj]: r[m])
+        elif passing:
+            log(
+                f"Reference {i + 1} keeps its starting value for {obj}: no gain at least one "
+                f"step above the deepest pass of {deepest_pass[i] * _STEP_Q2 / 4:g} mV"
+            )
     proposals: list[tuple[int, ...]] = sorted(
         {r["steps_down"] for r in best.values()}, key=lambda x: (sum(x), x)
     )

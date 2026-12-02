@@ -607,3 +607,23 @@ def test_only_the_best_qualifying_depth_per_reference_is_confirmed(tmp_path):
     confirmed = [s for s, d in scan.measured if d == 10 and any(s)]
     assert deeper in confirmed
     assert A not in confirmed
+
+
+def test_calibration_keeps_one_step_above_the_deepest_pass(tmp_path):
+    scan = Scan(tmp_path)
+    deeper = (2, 0, 0, 0, 0)
+
+    def edge(steps, seconds, row):
+        if steps[0] >= 3 or steps[1] >= 2:
+            return {**row, "q2rtx_passed": False}
+        return {**row, "avg_power_w": 80} if steps == deeper else row
+
+    scan.adjust = edge
+    report = scan.run()
+    confirmed = [s for s, d in scan.measured if d == 10 and any(s)]
+    # Reference 1 passed through step 2, so its better edge gives way to step 1.
+    assert A in confirmed and deeper not in confirmed
+    # Reference 2 passed only step 1, which leaves no backed-off depth to select.
+    assert B not in confirmed
+    assert report["measured_profiles"]["efficiency"]["steps_down"] == A
+    assert any("Reference 2 keeps its starting value" in line for line in scan.log)
