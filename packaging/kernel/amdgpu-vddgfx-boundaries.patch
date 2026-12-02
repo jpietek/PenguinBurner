@@ -25,8 +25,8 @@ index 1768a10..40560c4 100644
 +same operation with the saved six offsets as the desired values.
 +
 +A stale expectation returns EAGAIN. A pending manual OverDrive edit returns
-+EBUSY. An out-of-range target returns ERANGE. If a transfer or verification
-+fails, read the six offsets again to determine the firmware state. The file
++EBUSY. An out-of-range target returns ERANGE. A failed upload or check
++returns EIO; read the six offsets again to learn the firmware state. The file
 +is exposed only when the SMU reports six current values within six writable
 +ranges. An ordinary scalar voltage-offset commit continues to set all six
 +boundaries together.
@@ -325,7 +325,7 @@ diff --git a/drivers/gpu/drm/amd/pm/swsmu/smu_cmn.c b/drivers/gpu/drm/amd/pm/sws
 index ff59bf1..bd6912a 100644
 --- a/drivers/gpu/drm/amd/pm/swsmu/smu_cmn.c
 +++ b/drivers/gpu/drm/amd/pm/swsmu/smu_cmn.c
-@@ -1710,3 +1710,67 @@ int smu_cmn_get_pptable_from_firmware(struct smu_context *smu, void **table,
+@@ -1710,3 +1710,70 @@ int smu_cmn_get_pptable_from_firmware(struct smu_context *smu, void **table,
  		return -EINVAL;
  	}
  }
@@ -376,12 +376,15 @@ index ff59bf1..bd6912a 100644
 +	if (memcmp(od->live, target, sizeof(target))) {
 +		memcpy(od->live, target, sizeof(target));
 +		*od->feature_mask = mask;
++		/*
++		 * Once the upload starts the firmware state is unknown. Report EIO so
++		 * EAGAIN and EBUSY keep meaning that nothing was written.
++		 */
 +		ret = od->transfer(smu, od->table, true);
++		if (!ret)
++			ret = od->transfer(smu, od->table, false);
 +		if (ret)
-+			return ret;
-+		ret = od->transfer(smu, od->table, false);
-+		if (ret)
-+			return ret;
++			return -EIO;
 +	}
 +	if (memcmp(od->live, target, sizeof(target)))
 +		return -EIO;

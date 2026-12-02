@@ -7,7 +7,7 @@ import math
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from auto_uv.amd_sweep import clock_rungs
+from auto_uv.amd_sweep import SCAN_FLOOR_MV, clock_rungs
 from auto_uv.scan_mode.efficiency_fps_per_w_policy import EfficiencyPolicyRules
 from common.atomic_write import atomic_write_json
 
@@ -47,7 +47,8 @@ def _lower_bounds(
             raise ValueError(
                 "Each original signed offset must be within its own reported bounds"
             )
-        lower.append(bounds[0])
+        # Share the global scan's software floor; never above a deeper start.
+        lower.append(max(bounds[0], min(value, SCAN_FLOOR_MV)))
     return tuple(lower)
 
 
@@ -63,7 +64,7 @@ def describe_boundary_scan(
 ) -> str:
     plan = (
         "Test six signed voltage offsets individually in 10 mV downward steps, including a partial final step. "
-        "Continue to the driver floor, a failed workload, or two consecutive probes losing over 3% in FPS/W without a performance gain. "
+        f"Continue to the driver floor (at most {SCAN_FLOOR_MV} mV), a failed workload, or two consecutive probes losing over 3% in FPS/W without a performance gain. "
         "Bracket each change with unchanged settings and run OpenCL and Q2RTX for 60 s each per probe, "
         "120 s each for full confirmation. Recheck combined changes and restore the starting tuple after each trial. "
         "Combine individually weak changes and relax interacting offsets in up to 12 extra refinement settings "
@@ -467,7 +468,11 @@ def run_boundary_scan(
     for index, low in enumerate(lower):
         probes = []
         peak_efficiency, losses = 1.0, 0
-        stop = "driver lower bound"
+        stop = (
+            "driver lower bound"
+            if low == limits_mv[index][0]
+            else f"scan floor {low:+d} mV"
+        )
         for value in _ladder(original[index], low):
             vector = (*original[:index], value, *original[index + 1 :])
             probe = bracket((vector, None), probe_seconds, f"Index {index + 1} probe")

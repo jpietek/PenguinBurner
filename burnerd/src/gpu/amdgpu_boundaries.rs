@@ -1,7 +1,7 @@
 //! Verified six-point OverDrive offsets on the kernel's typed compare-and-set interface.
 use super::{
     read_table, read_trimmed, restore_cap, CapProtection, ControlChanged, Overdrive,
-    PendingPowerCap, OD,
+    PendingPowerCap, FLOOR_MV, OD,
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
@@ -323,9 +323,12 @@ impl Trial {
         let mut protection = CapProtection::new(restoring);
         let (rows, clk) = self.inspect(device)?;
         for (i, r) in rows.iter().enumerate() {
+            // The software floor matches the scalar path; a deeper starting
+            // offset set by its owner can still be restored exactly.
+            let floor = FLOOR_MV.min(self.original.offsets[i]);
             ensure!(
                 (r.min_mv..=r.max_mv).contains(&target.offsets[i])
-                    && target.offsets[i] <= self.original.offsets[i].max(0),
+                    && (floor..=self.original.offsets[i].max(0)).contains(&target.offsets[i]),
                 "Boundary {i} target is outside the trial range"
             );
         }
@@ -354,13 +357,15 @@ impl Trial {
             self.owned.offsets = target.offsets;
             self.checkpoint()?;
             let sent = (self.vector_writer)(device, current, target.offsets);
-            if sent
+            let refused = sent
                 .as_ref()
                 .err()
                 .and_then(|e| e.downcast_ref::<io::Error>())
                 .and_then(io::Error::raw_os_error)
-                .is_some_and(|v| v == libc::EAGAIN || v == libc::EBUSY)
-            {
+                .is_some_and(|v| v == libc::EAGAIN || v == libc::EBUSY);
+            // Trust a refusal only when the firmware still holds the old vector;
+            // otherwise keep ownership of both vectors so restore can finish.
+            if refused && read(device).is_ok_and(|rows| rows.map(|r| r.offset_mv) == current) {
                 (self.previous_vector, self.owned.offsets) = previous;
                 if !had_cap {
                     self.pending_cap = None;
@@ -600,6 +605,71 @@ pub(crate) mod tests {
         trial.restore(d, false).unwrap();
         assert_eq!(fs::read_to_string(d.join("staged_core")).unwrap(), "-25");
         assert!(!trial.pending());
+    }
+
+    #[test]
+    fn boundary_targets_stop_at_the_software_floor_but_restore_a_deeper_start() {
+        fn wide(values: Offsets) -> String {
+            values
+                .iter()
+                .enumerate()
+                .map(|(i, v)| format!("{i} {v} -200 0\n"))
+                .collect()
+        }
+        for (start, deepest, too_deep) in [(STOCK, -150, -151), ([-180; 6], -180, -181)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = tmp.path();
+            fixture(d, "0x7550").unwrap();
+            fs::write(d.join(NODE), wide(start)).unwrap();
+            let start = State {
+                offsets: start,
+                core: None,
+            };
+            let mut t = Trial::acquire(d, start, false).unwrap();
+            t.vector_writer = |d, cur, new| {
+                ensure!(read(d)?.map(|r| r.offset_mv) == cur, "Stale test vector");
+                fs::write(d.join(NODE), wide(new))?;
+                Ok(())
+            };
+            let target = |offset| State {
+                offsets: [offset; 6],
+                core: None,
+            };
+            assert!(t.set(d, start, target(too_deep)).is_err());
+            assert_eq!(read(d).unwrap().map(|r| r.offset_mv), start.offsets);
+            t.set(d, start, target(deepest)).unwrap();
+            t.set(d, target(deepest), target(deepest + 10)).unwrap();
+            // Restore runs from a changed vector in both cases.
+            t.restore(d, false).unwrap();
+            assert_eq!(read(d).unwrap().map(|r| r.offset_mv), start.offsets);
+        }
+    }
+
+    #[test]
+    fn refusal_after_the_firmware_changed_keeps_ownership_for_restore() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        fixture(d, "0x7550").unwrap();
+        let start = State {
+            offsets: STOCK,
+            core: None,
+        };
+        let mut t = Trial::acquire(d, start, false).unwrap();
+        // An older patch could report EBUSY from the download after a completed upload.
+        t.vector_writer = |d, _, new| {
+            fs::write(d.join(NODE), render(new))?;
+            Err(io::Error::from_raw_os_error(libc::EBUSY).into())
+        };
+        let target = State {
+            offsets: [-15; 6],
+            core: None,
+        };
+        assert!(t.set(d, start, target).is_err());
+        assert!(t.pending());
+        emulate(&mut t);
+        t.restore(d, false).unwrap();
+        assert_eq!(read(d).unwrap().map(|r| r.offset_mv), STOCK);
+        assert!(!t.pending());
     }
 
     #[test]

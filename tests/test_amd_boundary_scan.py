@@ -524,3 +524,40 @@ def test_added_weak_indices_can_qualify_together_against_the_established_curve(
     assert {
         result["boundary_trials"][i]["offsets_mv"] for i in marginal["control_trials"]
     } == {(-20, 0, 0, 0, 0, 0)}
+
+
+def test_ladder_stops_at_the_shared_scan_floor_without_a_failure(tmp_path):
+    def metrics(values):
+        drop = -sum(values) / len(values)
+        return {"avg_voltage_mv": 1100 - drop, "avg_power_w": 100 - drop / 4}
+
+    result = _model_scan(tmp_path, 1, -200, metrics)
+    probed = [
+        r["offsets_mv"][0]
+        for r in result["boundary_trials"]
+        if r["stage"] == "Index 1 probe"
+    ]
+    assert min(probed) == -110
+    assert result["boundary_stop_reasons"][0]["stop"] == "scan floor -110 mV"
+    assert "(lower bound -110 mV)" in describe_boundary_scan(
+        (0,) * 6, ((-200, 0),) * 6
+    )
+
+
+def test_start_below_the_scan_floor_is_kept_without_probes(tmp_path):
+    original = (-130, 0, 0, 0, 0, 0)
+    board = Board(tmp_path)
+    board.actual = (original, -25)
+    result = run_boundary_scan(
+        original,
+        ((-200, 0),) + ((0, 0),) * 5,
+        set_pair=board.set,
+        measure=board.measure,
+        journal_path=board.path,
+        log=board.log.append,
+        probe_seconds=4,
+        final_seconds=10,
+    )
+    assert result["boundary_stop_reasons"][0]["probe_count"] == 0
+    assert all(pair[0] == original for pair, _ in board.measurements)
+    assert result["measured_profiles"]["efficiency"]["offsets_mv"] == original
