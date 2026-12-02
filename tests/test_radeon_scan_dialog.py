@@ -10,7 +10,7 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from runtime.daemon_client import amd_status
-from ui.features.tuning.radeon_scan import RadeonScanDialog, _verified_result
+from ui.features.tuning.radeon_scan import RadeonScanDialog, _check_summary, _verified_result
 
 
 @pytest.fixture
@@ -521,3 +521,29 @@ def test_chained_result_reports_the_calibration_stage():
     assert "no measured gain" in _verified_result({**base, "calibration": fallback}, vram_requested=False)
     failed = {**base, "calibration": {"error": "OpenCL failed"}}
     assert _verified_result(failed, vram_requested=False).endswith("Five-point calibration: OpenCL failed")
+
+
+def test_check_summary_lists_every_problem_or_confirms_readiness():
+    output = "Build: x\nReady: Quake II RTX: installed\nProblem: OpenCL: missing\nProblem: Vulkan: no ray tracing\n"
+    assert _check_summary(output, 0) == "Fix before scanning:\n• OpenCL: missing\n• Vulkan: no ray tracing"
+    assert _check_summary("Ready: OpenCL: ok\n", 0).startswith("Ready to scan")
+    assert "exit code 1" in _check_summary("error: daemon socket not found\n", 1)
+
+
+def test_check_requirements_runs_the_read_only_plan(qtbot, monkeypatch, tmp_path, status_socket):
+    child = tmp_path / "pburn-cli"
+    child.write_text(
+        f"#!{sys.executable}\nimport sys\nprint(' '.join(sys.argv[1:]))\nprint('Problem: OpenCL: missing')\n"
+    )
+    child.chmod(0o755)
+    monkeypatch.setattr(sys, "argv", [str(tmp_path / "pburn")])
+    dialog = RadeonScanDialog(None, status_socket, has_nvidia=False)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.cards.setCurrentIndex(1)
+    assert dialog.check_button.isEnabled()
+    dialog.check_button.click()
+    qtbot.waitUntil(lambda: dialog.process is None)
+    assert dialog.output.toPlainText().startswith("--amd-plan 0001:03:00.0")
+    assert dialog.outcome_label.text() == "Fix before scanning:\n• OpenCL: missing"
+    assert dialog.start_button.isEnabled() and dialog.check_button.isEnabled()

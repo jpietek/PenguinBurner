@@ -174,6 +174,16 @@ def _scan_result(result: dict, *, vram_requested: bool) -> str:
     return message
 
 
+def _check_summary(output: str, code: int) -> str:
+    """Summarize `--amd-plan` workload checks for a tester before the first scan."""
+    problems = [line.split("Problem: ", 1)[1].strip() for line in output.splitlines() if "Problem: " in line]
+    if problems:
+        return "Fix before scanning:\n" + "\n".join(f"• {problem}" for problem in problems)
+    if code == 0:
+        return "Ready to scan: OpenCL, Vulkan ray tracing and Quake II RTX checks passed."
+    return f"Requirement check failed (exit code {code}). See the output."
+
+
 def _final_result(output: str) -> dict:
     # CLI stdout holds the result, while merged stderr can log completion after it.
     pos = output.rfind("\n{")
@@ -195,6 +205,7 @@ class RadeonScanDialog(W.QDialog):
         self.process: subprocess.Popen | None = None
         self.log_file = None
         self.log_pos = 0
+        self.checking = False
         self.lact_active = False
         self.history: dict[tuple, CardScan] = {}
         self.selected: CardScan | None = None
@@ -299,6 +310,10 @@ class RadeonScanDialog(W.QDialog):
         buttons = W.QDialogButtonBox()
         action_role = W.QDialogButtonBox.ButtonRole.ActionRole
         self.copy_button = buttons.addButton("Copy report", action_role)
+        self.check_button = buttons.addButton("Check requirements", action_role)
+        self.check_button.setToolTip(
+            "Read-only: confirm OpenCL, Vulkan ray tracing and Quake II RTX work on this card"
+        )
         self.start_button = buttons.addButton("Start offset scan", action_role)
         self.stop_button = buttons.addButton("Stop scan", action_role)
         self.nvidia_button = (
@@ -324,6 +339,7 @@ class RadeonScanDialog(W.QDialog):
         self.boost.valueChanged.connect(self.update_plan)
         self.notes.textChanged.connect(self.update_notes)
         self.copy_button.clicked.connect(self.copy_report)
+        self.check_button.clicked.connect(self.check_requirements)
         self.start_button.clicked.connect(self.start_scan)
         self.stop_button.clicked.connect(self.stop_scan)
         self.close_button.clicked.connect(self.reject)
@@ -561,6 +577,7 @@ class RadeonScanDialog(W.QDialog):
                 self.options.setEnabled(self.process is None)
                 self.start_button.setText("Start six-point test" if six else "Start five-point test")
                 self.start_button.setEnabled(self.plan_valid and self.process is None)
+                self.check_button.setEnabled(self.process is None)
                 return
             self.plan_details.hide()
             try:
@@ -631,6 +648,7 @@ class RadeonScanDialog(W.QDialog):
                 plan = str(exc)
             self.plan.setText(plan)
         self.start_button.setText("Start offset scan")
+        self.check_button.setEnabled(record is not None and self.process is None)
         self.options.setEnabled(
             self.process is None
             and bool(
@@ -677,6 +695,24 @@ class RadeonScanDialog(W.QDialog):
         self.outcome_label.setText(message)
         self.outcome_label.setVisible(bool(message))
 
+    @staticmethod
+    def _cli() -> list[str]:
+        sibling = Path(sys.argv[0]).absolute().with_name("pburn-cli")
+        return [str(sibling)] if sibling.is_file() else [sys.executable, "-m", "penguin_burner"]
+
+    def check_requirements(self):
+        """Run the read-only `--amd-plan` checks in the background before a first scan."""
+        record = self.selected
+        if record is None or self.process is not None:
+            return
+        address = record.card["pci_bus_id"]
+        command = [*self._cli(), "--amd-plan", address]
+        if record.calibration:
+            command.extend(["--amd-profile", record.profile])
+        self.checking = True
+        if not self._launch(record, command, f"Checking requirements on {address}…"):
+            self.checking = False
+
     def start_scan(self):
         record = self.selected
         if (
@@ -686,12 +722,7 @@ class RadeonScanDialog(W.QDialog):
         ):
             return
         address = record.card["pci_bus_id"]
-        sibling = Path(sys.argv[0]).absolute().with_name("pburn-cli")
-        command = (
-            [str(sibling)]
-            if sibling.is_file()
-            else [sys.executable, "-m", "penguin_burner"]
-        )
+        command = self._cli()
         command.extend(["--amd-auto-uv", address])
         if not record.calibration:
             command.extend(["--amd-step-mv", str(record.step), "--amd-floor-mv", str(record.floor)])
@@ -708,6 +739,11 @@ class RadeonScanDialog(W.QDialog):
             command.append("--amd-reset-history")
         command.extend(["--amd-verify", "both"])
         record.run_plan = self.plan_report(record)
+        if self._launch(record, command, f"Scanning {address}…"):
+            self.stop_button.setEnabled(True)
+            self.stop_button.show()
+
+    def _launch(self, record: CardScan, command: list[str], status: str) -> bool:
         record.output = ""
         self.output.clear()
         self.output.show()
@@ -727,18 +763,18 @@ class RadeonScanDialog(W.QDialog):
                 self.log_file = None
             self.show_outcome(f"Could not start the scan. {exc}")
             self.output.hide()
-            return
-        self.show_outcome(f"Scanning {address}…")
+            return False
+        self.show_outcome(status)
         self.cards.setEnabled(False)
         self.options.setEnabled(False)
         self.start_button.setEnabled(False)
+        self.check_button.setEnabled(False)
         self.close_button.setEnabled(False)
         if self.nvidia_button:
             self.nvidia_button.setEnabled(False)
-        self.stop_button.setEnabled(True)
-        self.stop_button.show()
         self.running_changed.emit(True)
         self.timer.start()
+        return True
 
     def poll(self):
         record = self.selected
@@ -760,6 +796,16 @@ class RadeonScanDialog(W.QDialog):
         self.process = None
         self.log_file.close()
         self.log_file = None
+        if self.checking:
+            self.checking = False
+            self.close_button.setEnabled(True)
+            if self.nvidia_button:
+                self.nvidia_button.setEnabled(True)
+            self.cards.setEnabled(True)
+            self.update_plan()
+            self.show_outcome(_check_summary(record.output, code))
+            self.running_changed.emit(False)
+            return
         curve_profile = record.profile if record.calibration else None
         tested_curve_clock = record.curve_clock_enabled
         before = record.card
