@@ -829,8 +829,13 @@ class RadeonScanDialog(W.QDialog):
             restored = restored and after.get("mclk_max_mhz") == before.get(
                 "mclk_max_mhz"
             )
-        if stopped and code in {0, 130, -15}:
+        if stopped and code in {0, 130, -15} and result.get("verified_offset_mv") is None:
             message = "Scan stopped."
+        elif stopped and code in {0, 130, -15}:
+            # Stopped during the five-point stage: the verified global result stands.
+            message = "Scan stopped during calibration. " + _verified_result(
+                result, vram_requested=tested_memory
+            )
         elif code == 0:
             message = _verified_result(result, vram_requested=tested_memory)
         else:
