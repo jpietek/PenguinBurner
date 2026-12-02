@@ -539,6 +539,14 @@ def test_ladder_stops_at_the_shared_scan_floor_without_a_failure(tmp_path):
     ]
     assert min(probed) == -110
     assert result["boundary_stop_reasons"][0]["stop"] == "scan floor -110 mV"
+    # Untested headroom below the software floor: back off like the global scan.
+    efficiency = result["measured_profiles"]["efficiency"]
+    assert efficiency["offsets_mv"][0] == -90
+    assert all(
+        r["offsets_mv"][0] >= -90
+        for r in result["boundary_trials"]
+        if r["stage"].startswith("Full")
+    )
     assert "(lower bound -110 mV)" in describe_boundary_scan(
         (0,) * 6, ((-200, 0),) * 6
     )

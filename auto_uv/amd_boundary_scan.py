@@ -7,7 +7,7 @@ import math
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from auto_uv.amd_sweep import SCAN_FLOOR_MV, clock_rungs
+from auto_uv.amd_sweep import MARGIN_MV, SCAN_FLOOR_MV, clock_rungs
 from auto_uv.scan_mode.efficiency_fps_per_w_policy import EfficiencyPolicyRules
 from common.atomic_write import atomic_write_json
 
@@ -69,7 +69,9 @@ def describe_boundary_scan(
         "120 s each for full confirmation. Recheck combined changes and restore the starting tuple after each trial. "
         "Combine individually weak changes and relax interacting offsets in up to 12 extra refinement settings "
         "(up to three workload pairs per full comparison). Before adding unproven edits to a useful curve, compare them against that same curve without them. Retry a noisy comparison once. "
-        "After a failed voltage trial, restore an affected index or back it off by at least 20 mV from failure before selecting a setting. Report the best measured settings among those tested. "
+        "After a failed voltage trial, restore an affected index or back it off by at least 20 mV from failure before selecting a setting. "
+        f"An index that reaches the {SCAN_FLOOR_MV} mV scan floor without a failure is selected at least {MARGIN_MV} mV above it. "
+        "Report the best measured settings among those tested. "
         "Efficiency needs 7 mV lower mean VDDGFX at clocks within 1%, or higher achieved clocks and FPS at the same measured power cap. Repeat close finalists when the simpler setting scores lower."
     )
     if original_offsets_mv is not None or limits_mv is not None:
@@ -413,9 +415,20 @@ def run_boundary_scan(
         k: list(original) for k in (*_OBJECTIVES, "joint")
     }
 
+    # Shallowest allowed change per index that passed all the way to the
+    # software scan floor: its headroom below that floor was never tested.
+    floor_margins: list[int | None] = [None] * 6
+
     def safe(values: tuple[int, ...]) -> bool:
-        return not journal.prevents((values, None)) and journal.has_voltage_margin(
-            values, original
+        return (
+            not journal.prevents((values, None))
+            and journal.has_voltage_margin(values, original)
+            and all(
+                limit is None or value == start or value >= limit
+                for value, start, limit in zip(
+                    values, original, floor_margins, strict=True
+                )
+            )
         )
 
     def full(values: tuple[int, ...], stage: str) -> dict | None:
@@ -468,11 +481,8 @@ def run_boundary_scan(
     for index, low in enumerate(lower):
         probes = []
         peak_efficiency, losses = 1.0, 0
-        stop = (
-            "driver lower bound"
-            if low == limits_mv[index][0]
-            else f"scan floor {low:+d} mV"
-        )
+        floor_stop = f"scan floor {low:+d} mV"
+        stop = "driver lower bound" if low == limits_mv[index][0] else floor_stop
         for value in _ladder(original[index], low):
             vector = (*original[:index], value, *original[index + 1 :])
             probe = bracket((vector, None), probe_seconds, f"Index {index + 1} probe")
@@ -488,6 +498,10 @@ def run_boundary_scan(
             if losses >= 2:
                 stop = f"two FPS/W losses over 3% without an FPS gain at {value:+d} mV"
                 break
+        if stop == floor_stop and probes:
+            # A driver bound or a failure already limits the depth; the
+            # software floor alone says nothing about the remaining headroom.
+            floor_margins[index] = low + MARGIN_MV
         # A partial response at a single boundary can be below the detection
         # threshold even when the combination gives a clear improvement.
         for obj in _OBJECTIVES:
