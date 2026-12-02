@@ -758,7 +758,9 @@ pub(crate) mod tests {
         intended[REF_START + 4..REF_START + 6].copy_from_slice(&3750u16.to_le_bytes());
         assert_eq!(fs::read(d.join("pp_table")).unwrap(), intended);
         assert!(trial.set(d, Q2, [0; 5], None).is_err());
-        assert!(trial.set(d, next, [0, 0, 3, 0, 0], None).is_err());
+        assert!(trial
+            .set(d, next, [0, 0, MAX_STEPS + 1, 0, 0], None)
+            .is_err());
         intended[999] ^= 1;
         fs::write(d.join("pp_table"), &intended).unwrap();
         assert!(trial
