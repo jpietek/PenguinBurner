@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from auto_uv.amd_sweep import AmdScanResult, run_amd_scan
+from auto_uv.amd_sweep import AmdScanResult, run_amd_scan, rung_budget, scan_offsets
 from stability import amd_opencl
 
 CARD = "0001:2b:00.0"
@@ -31,12 +31,22 @@ def test_voltage_ladder_bound_restore_and_separate_final_verification(tmp_path):
         )
 
     assert run() == AmdScanResult(-40, -20, -50)
-    assert workloads == [(-5, 0), (0, 60), (-10, 60), (-20, 60), (-30, 60),
-                         (-40, 60), (-50, 60), (-20, 120)]
+    # 20 mV strides until -60 fails, then the chosen 10 mV step between -40 and -60.
+    assert workloads == [(-5, 0), (-20, 60), (-40, 60), (-60, 60), (-50, 60), (-20, 120)]
     assert offset[-1] == -5
     workloads.clear()
     assert run() == AmdScanResult(-40, -20, None)
     assert (-50, 60) not in workloads
+
+
+@pytest.mark.parametrize(
+    "driver_range,step,budget",
+    [((-350, 0), 10, (6, 6)), ((-350, 0), 5, (6, 8)), ((-350, 0), 1, (6, 12)), ((-30, 0), 5, (3, 4))],
+)
+def test_coarse_to_fine_search_bounds_the_rung_count(driver_range, step, budget):
+    # A linear walk took 12 rungs at 10 mV and 23 at 5 mV to -110 mV, and 7 on Navi 23's -30 mV range,
+    # where a 10 mV first stride keeps an early edge's first overshoot small.
+    assert rung_budget(scan_offsets(driver_range, step, None, None)) == budget
 
 
 def test_interrupted_rung_record_is_bound_to_the_selected_card(tmp_path):
@@ -139,12 +149,12 @@ def test_device_selection_requires_both_vendor_and_exact_full_bdf(monkeypatch):
         amd_opencl._select_device(ICD(), "0002:2b:00.0")
 
 
-@pytest.mark.parametrize("failure,limit", [(amd_opencl.AmdWorkloadInterrupted, -30), (RuntimeError, None), (KeyboardInterrupt, None)])
+@pytest.mark.parametrize("failure,limit", [(amd_opencl.AmdWorkloadInterrupted, -40), (RuntimeError, None), (KeyboardInterrupt, None)])
 def test_negative_worker_loss_bounds_retries_while_setup_and_cancel_restore(tmp_path, failure, limit):
     writes = [-5]
 
     def stress(bdf, seconds):
-        if writes[-1] == -30:
+        if writes[-1] == -40:
             raise failure("worker stopped")
         return True
 
@@ -171,7 +181,7 @@ def test_worker_rejects_negative_duration_and_orphaned_launch():
 def test_driver_reset_that_drops_the_tested_offset_bounds_future_retries(tmp_path):
     writes = [-5]
     def stress(bdf, seconds):
-        if writes[-1] == -30:
+        if writes[-1] == -40:
             writes.append(0)
         return True
     with pytest.raises(RuntimeError, match="Offset readback"):
@@ -180,7 +190,7 @@ def test_driver_reset_that_drops_the_tested_offset_bounds_future_retries(tmp_pat
             stress=stress, journal_dir=tmp_path,
         )
     assert writes[-1] == -5
-    assert json.loads((tmp_path / journal_name()).read_text())["limit_mv"] == -30
+    assert json.loads((tmp_path / journal_name()).read_text())["limit_mv"] == -40
 
 
 def test_boards_swapped_in_one_slot_have_independent_limits_and_ignore_legacy_records(tmp_path):
@@ -195,10 +205,11 @@ def test_boards_swapped_in_one_slot_have_independent_limits_and_ignore_legacy_re
             stress=lambda *_: writes[-1] != failure, journal_dir=tmp_path,
         )
 
-    assert scan(BOARD, -30).first_unstable_mv == -30
+    first = scan(BOARD, -40)
+    assert (first.deepest_passed_mv, first.first_unstable_mv) == (-30, -40)
     replacement = "1002:7550/1da2:0001/c0/unique5678"
     assert scan(replacement, -60).deepest_passed_mv == -50
-    assert scan(BOARD, None).deepest_passed_mv == -20
+    assert scan(BOARD, None).deepest_passed_mv == -30
     assert json.loads(legacy.read_text())["in_progress_mv"] == 0
     assert {p.name for p in tmp_path.iterdir()} == {legacy.name, journal_name(), journal_name(CARD, replacement)}
     assert all("unique" not in p.name + p.read_text() for p in tmp_path.iterdir())
@@ -277,7 +288,7 @@ def test_modes_verify_actual_voltage_core_and_memory_on_each_final(tmp_path):
     ]
     screen = [entry[2:] for entry in card.workloads if entry[:2] == ("opencl", 2)]
     assert screen == [
-        *((v, 2450, 1000) for v in range(0, -41, -10)),
+        *((v, 2450, 1000) for v in range(-10, -41, -10)),  # a shallow range starts at 10 mV strides
         (-20, 2475, 1000), (-20, 2500, 1000), (-20, 2509, 1000),
         (-20, 2509, 1025), (-20, 2509, 1033),
     ]

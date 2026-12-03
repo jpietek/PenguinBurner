@@ -201,7 +201,9 @@ def _calibration_stage(pci, card, diag, offset_mv):
             f"Stage 2: five-point calibration at the verified global offset {offset_mv:+d} mV. "
             "Ctrl+C keeps the stage 1 result; --amd-skip-calibration skips this stage next time."
         )
-        stage = calibrate_references(current, diag, lact_active=lact, global_offset_mv=offset_mv)
+        stage = calibrate_references(
+            current, diag, lact_active=lact, global_offset_mv=offset_mv, per_reference=False
+        )
         return stage, False
     except KeyboardInterrupt:
         # The reference lease has been released; report stage 1 before exiting.
@@ -359,7 +361,7 @@ def _run(args, diag):
     if calibrate:
         plan.append(
             "Stage 2: hold the verified global offset and fine-tune five calibration points at the "
-            "original core ceiling (skip with --amd-skip-calibration)."
+            "original core ceiling, usually 5–10 more minutes (skip with --amd-skip-calibration)."
         )
     elif not args.amd_skip_calibration and card.get("calibration_references_mv"):
         stage2_reason = (
@@ -371,7 +373,7 @@ def _run(args, diag):
     if diag is None:
         print("\n".join(plan), flush=True)
         if calibrate:
-            calibrate_references(card, None, lact_active=False)
+            calibrate_references(card, None, lact_active=False, per_reference=False)
         return 0
     for line in plan:
         diag.log(line)

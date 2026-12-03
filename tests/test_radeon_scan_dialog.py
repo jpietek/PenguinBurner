@@ -99,7 +99,7 @@ def test_setup_scan_targets_selected_card_and_stops_gracefully(
     dialog.cards.setCurrentIndex(1)
     assert "experimental Navi 23 scan range -30 to 0 mV" in dialog.details.text()
     assert dialog.step.currentData() == 5 and dialog.floor.value() == -30
-    assert "11 min" in dialog.plan.text()
+    assert "7–8 min" in dialog.plan.text()  # -10, -20, -30 mV, or one 5 mV fill-in after a failure
     assert not dialog.output.isVisible()
     assert dialog.profile.currentData() == "efficiency" and not dialog.boost.isVisible()
     dialog.profile.setCurrentIndex(dialog.profile.findData("performance"))

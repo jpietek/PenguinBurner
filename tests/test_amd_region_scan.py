@@ -62,7 +62,7 @@ class Scan:
             },
         )
 
-    def run(self):
+    def run(self, **options):
         return run_reference_scan(
             ORIGINAL,
             set_steps=self.write,
@@ -71,7 +71,91 @@ class Scan:
             journal_path=self.journal,
             probe_seconds=4,
             final_seconds=10,
+            **options,
         )
+
+
+def _joint(depth):
+    return (depth, depth, 0, 0, 0)  # only references 1 and 2 have stock samples
+
+
+def _cooler_with_depth(steps, _seconds, row):
+    # Joint depth 1 equals AB; replace the fixture's FPS bonus with a plain power drop.
+    return {**row, "avg_fps": 100, "avg_power_w": 100 - 3 * max(steps)} if "regions" in row else row
+
+
+def test_joint_probes_move_covered_references_together_and_confirm_one_vector(tmp_path):
+    scan = Scan(tmp_path)
+    scan.adjust = _cooler_with_depth
+    report = scan.run(per_reference=False)
+    # One probe per depth, one full-length stock control, one confirmation, no
+    # per-reference probes, combinations or closing baseline.
+    assert scan.measured == [
+        (STOCK, 4),
+        *((_joint(d), 4) for d in range(1, 5)),
+        (STOCK, 10),
+        (_joint(3), 10),
+    ]
+    efficiency = report["measured_profiles"]["efficiency"]
+    # Depth 4 is the deepest pass, so the winner keeps one step above it.
+    assert efficiency["steps_down"] == _joint(3)
+    assert efficiency["voltage_regions"][0]["voltage_change_mv"] == -24
+    assert scan.steps == STOCK
+    response = report["reference_dose_response"]
+    assert response[0]["probe_inputs"] == "all covered references together"
+    assert response[0]["rail_mv_per_reference_mv"] == pytest.approx(8 / 6.25)
+
+
+def test_joint_probes_drop_a_reference_whose_rail_ignores_its_input(tmp_path):
+    scan = Scan(tmp_path)
+
+    def second_flat(steps, seconds, row):
+        row = _cooler_with_depth(steps, seconds, row)
+        if "regions" in row:
+            flat = {**row["regions"][1], "avg_voltage_mv": ORIGINAL[1] / 4}
+            row["regions"] = [row["regions"][0], flat, *row["regions"][2:]]
+        return row
+
+    scan.adjust = second_flat
+    report = scan.run(per_reference=False)
+    assert [s for s, d in scan.measured if d == 4] == [
+        STOCK, _joint(1), _joint(2), (3, 0, 0, 0, 0), (4, 0, 0, 0, 0)
+    ]
+    assert report["measured_profiles"]["efficiency"]["steps_down"] == (3, 0, 0, 0, 0)
+
+
+def test_joint_probes_stop_at_the_first_failure_and_back_off_one_step(tmp_path):
+    scan = Scan(tmp_path)
+
+    def fail_deep(steps, seconds, row):
+        if max(steps) >= 3:
+            return {"opencl_passed": False}
+        return _cooler_with_depth(steps, seconds, row)
+
+    scan.adjust = fail_deep
+    report = scan.run(per_reference=False)
+    assert [s for s, d in scan.measured if d == 4] == [STOCK, _joint(1), _joint(2), _joint(3)]
+    assert report["measured_profiles"]["efficiency"]["steps_down"] == _joint(1)
+    assert scan.steps == STOCK
+
+
+def test_joint_probes_stop_when_the_rail_ignores_the_references(tmp_path):
+    scan = Scan(tmp_path)
+
+    def flat_rail(steps, seconds, row):
+        row = _cooler_with_depth(steps, seconds, row)
+        if "regions" in row:
+            row["regions"] = [
+                {**g, "avg_voltage_mv": ref / 4} if g["sample_count"] else g
+                for g, ref in zip(row["regions"], ORIGINAL, strict=True)
+            ]
+        return row
+
+    scan.adjust = flat_rail
+    report = scan.run(per_reference=False)
+    # Two probes show no rail movement; nothing qualifies, so no full-length runs.
+    assert scan.measured == [(STOCK, 4), (_joint(1), 4), (_joint(2), 4)]
+    assert report["measured_profiles"]["efficiency"]["stock_fallback"]
 
 
 def test_combination_measured_in_full_and_unvisited_points_remain_at_stock(tmp_path):

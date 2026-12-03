@@ -111,7 +111,7 @@ def test_status_and_plans_are_private_and_read_only(radeon, config_dir, capsys):
     plan = capsys.readouterr().out
     assert "2450 → 2520 MHz" in plan and "1000 → 1060 MHz" in plan and "Q2RTX" in plan
     assert run("--amd-plan", "--amd-step-mv", "1", "--amd-floor-mv", "-8") == 0
-    assert "-7, -8 mV" in capsys.readouterr().out
+    assert "steps from 0 down to -8 mV" in capsys.readouterr().out
     assert {q["method"] for q in radeon.requests} == {"amd_status"}
     assert not config_dir.exists()
 
@@ -183,7 +183,7 @@ def test_default_efficiency_verifies_voltage_without_clock_writes(
     assert [w[:3] for w in radeon.workloads[:3]] == [
         ("OpenCL", 0, -5),
         ("Q2RTX", 1, -5),
-        ("OpenCL", 60, 0),
+        ("OpenCL", 60, -10),  # the first coarse rung of a shallow range; stock is not a rung
     ]
     assert radeon.workloads[-2:] == [
         ("OpenCL", 120, -10, 2450, 1000),
@@ -419,7 +419,9 @@ def rx6600xt(radeon, monkeypatch):
     )
     calls = []
 
-    def calibrate(card, diag, *, lact_active, global_offset_mv=None, **_kwargs):
+    def calibrate(card, diag, *, lact_active, global_offset_mv=None, per_reference=True, **_kwargs):
+        # The chained plan and stage both move the references together.
+        assert not per_reference
         # Stage 2 starts only after the global lease restored the card.
         assert not radeon.lease_active and card["offset_mv"] == START["offset_mv"]
         calls.append((diag is None, global_offset_mv))

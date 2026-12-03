@@ -63,11 +63,14 @@ def calibrate_references(
     profile: str = "five-zone",
     boost_mhz: int | None = None,
     global_offset_mv: int | None = None,
+    per_reference: bool = True,
 ) -> dict[str, Any] | None:
     """Run the calibration trials and return the report; print only the plan without diagnostics.
 
     ``global_offset_mv`` holds a verified global undervolt under five-point trials, as the
     second stage of a chained Auto UV run. The daemon restores the original offset on release.
+    The chained stage passes ``per_reference=False`` to move the references together and fit the
+    Auto UV time budget; the standalone five-zone experiment keeps the isolated probes.
     """
     pci = card["pci_bus_id"]
     six = profile == "six-zone"
@@ -111,7 +114,7 @@ def calibrate_references(
     plan = (
         f"{card.get('name') or 'Radeon'} {pci} · Starting "
         f"{'signed boundary offsets' if six else 'calibration references'} {list(original if six else references)} mV.\n"
-        f"{calibration_plan(profile, card, clock_target)}"
+        f"{calibration_plan(profile, card, clock_target, per_reference=per_reference)}"
     )
     if global_offset_mv is not None:
         plan += f"\nHold the verified global offset {global_offset_mv:+d} mV under every trial; release restores the original."
@@ -293,6 +296,7 @@ def calibrate_references(
                         measure=measure,
                         log=diag.log,
                         journal_path=journal,
+                        per_reference=per_reference,
                     )
                     if clock_target is not None and start_core is not None:
                         perf = run_reference_clock_scan(
@@ -357,6 +361,7 @@ def calibrate_references(
         "restored_curve_core_mhz": start_core,
         "curve_core_key": core_key if start_core is not None else None,
         "held_global_offset_mv": global_offset_mv,
+        "reference_probes": "per reference" if per_reference else "joint",
         "kernel": platform.release(),
     }
     diag.log("Final result " + json.dumps(report))

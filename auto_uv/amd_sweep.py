@@ -63,6 +63,8 @@ def _previous_limit(journal: Path, *, clock: bool = False, signed: bool = False)
 RUNG_SECONDS = 60
 FINAL_SECONDS = 120
 MARGIN_MV = 20
+COARSE_STEP_MV = 20
+SHALLOW_RANGE_MV = 40
 SCAN_FLOOR_MV = -110
 STEP_OPTIONS_MV = (1, 5, 10)
 
@@ -159,17 +161,66 @@ def preview_offsets(card: dict, step_mv: int, floor_mv: int | None, boost_mhz: i
     return scan_offsets((card["min_offset_mv"], card["max_offset_mv"]), step_mv, floor_mv, _voltage_limit(journal, legacy))
 
 
+def search_strides(step_mv: int, floor_mv: int) -> tuple[int, ...]:
+    """Coarse-to-fine strides, ending at the chosen step.
+
+    A shallow range such as Navi 23's -30 mV cutoff starts at 10 mV, so the
+    first write overshoots an early edge by less; deeper ranges start at 20 mV.
+    """
+    coarse = COARSE_STEP_MV if floor_mv < -SHALLOW_RANGE_MV else 10
+    return (*(s for s in (coarse, 5) if s > step_mv and s % step_mv == 0), step_mv)
+
+
+def _descend(values: list[int], strides: tuple[int, ...], passes: Callable[[int], bool]) -> tuple[int, int | None]:
+    """Search a descending offset grid coarse to fine; return the deepest pass and the shallowest failure.
+
+    The stock setting is not a rung: final verification at 0 mV still catches a card that fails stock.
+    """
+    deepest, failed = 0, None
+    for index, stride in enumerate(strides):
+        rungs = [v for v in values if v < deepest and (failed is None or v > failed) and v % stride == 0]
+        if index == 0 and values and values[-1] not in rungs:
+            rungs.append(values[-1])  # the floor itself need not lie on the coarse stride
+        for value in rungs:
+            if not passes(value):
+                failed = value
+                break
+            deepest = value
+        if failed is None:
+            break
+    return deepest, failed
+
+
+def rung_budget(offsets: range) -> tuple[int, int]:
+    """Voltage rungs when every rung passes, and the most any failure point can cost."""
+    values = [v for v in offsets if v < 0]
+    strides = search_strides(abs(offsets.step), min(values, default=0))
+
+    def count(threshold: int | None) -> int:
+        tested: list[int] = []
+
+        def passes(value: int) -> bool:
+            tested.append(value)
+            return threshold is None or value > threshold
+
+        _descend(values, strides, passes)
+        return len(tested)
+
+    return count(None), max((count(v) for v in values), default=0)
+
+
 def describe_offsets(
     offsets: range, verify: str = "both", *, clock_rung_count: int = 0, memory_rung_count: int = 0, signed_core: bool = False,
 ) -> str:
-    values = list(offsets)
-    steps = ", ".join(map(str, values)) if len(values) <= 9 else f"0 through {values[-1]} in {abs(offsets.step)} mV steps"
-    if len(values) <= 9:
-        steps += " mV"
-    rungs = len(values) + clock_rung_count + memory_rung_count
-    finals = 1 + int(clock_rung_count > 0) + int(memory_rung_count > 0)
-    minutes = (rungs * RUNG_SECONDS + finals * FINAL_SECONDS * (2 if verify == "both" else 1)) // 60
-    plan = f"{steps}. About {minutes} min of workload if all planned rungs pass."
+    values = [v for v in offsets if v < 0]
+    strides = " then ".join(f"{s} mV" for s in search_strides(abs(offsets.step), min(values, default=0)))
+    steps = f"{strides} steps from 0 down to {values[-1]} mV" if values else "0 mV"
+    passing, worst = rung_budget(offsets)
+    clocks = clock_rung_count + memory_rung_count
+    finals = (1 + int(clock_rung_count > 0) + int(memory_rung_count > 0)) * FINAL_SECONDS * (2 if verify == "both" else 1)
+    low, high = (((n + clocks) * RUNG_SECONDS + finals) // 60 for n in (passing, worst))
+    span = f"{low}" if low == high else f"{low}–{high}"
+    plan = f"{steps}, finer near the first failure. About {span} min of workload{' if all planned clock rungs pass' if clocks else ''}."
     if signed_core and clock_rung_count:
         plan += f" A slower signed-offset finalist triggers lower-clock checks at {2 * FINAL_SECONDS // 60} min each."
     return plan
@@ -221,16 +272,16 @@ def _voltage_scan(
         if not graphics_check(bdf, 1):
             raise RuntimeError(f"Q2RTX preflight failed on {bdf}")
     changed = False
-    deepest = 0
-    first_unstable = None
     try:
-        for offset in offsets:
-            if not trial(offset, rung_seconds, "Testing"):
-                first_unstable = limit = offset
-                if offset == 0:
-                    raise RuntimeError(f"Zero-offset baseline produced incorrect OpenCL results on {bdf}")
-                break
-            deepest = offset
+        def rung(offset: int) -> bool:
+            nonlocal limit
+            if trial(offset, rung_seconds, "Testing"):
+                return True
+            limit = offset
+            return False
+
+        values = [v for v in offsets if v < 0]
+        deepest, first_unstable = _descend(values, search_strides(abs(offsets.step), min(values, default=0)), rung)
         verified = min(0, deepest + MARGIN_MV)
         if not trial(verified, final_seconds, "Verifying the final offset"):
             limit = verified

@@ -136,8 +136,9 @@ def test_reference_cli_verifies_the_pinned_table_and_always_releases(
 ):
     state, _, requests = scan
 
-    def algorithm(original_q2, *, set_steps, measure, log, journal_path):
-        assert original_q2 == BASE and state["leased"]
+    def algorithm(original_q2, *, set_steps, measure, log, journal_path, per_reference):
+        # The standalone five-zone experiment keeps the isolated per-reference probes.
+        assert original_q2 == BASE and state["leased"] and per_reference
         assert journal_path.name.startswith(BDF) and "test" not in journal_path.name
         set_steps((0, 0, 0, 1, 0))
         assert state["values"][3] == 4175
@@ -321,7 +322,8 @@ def test_chained_calibration_holds_the_global_offset_and_restores_it(scan, monke
     card["offset_mv"] = 0
     seen = []
 
-    def algorithm(original_q2, *, set_steps, measure, log, journal_path):
+    def algorithm(original_q2, *, set_steps, measure, log, journal_path, per_reference):
+        assert not per_reference  # the chained stage moves the references together
         seen.append(card["offset_mv"])
         set_steps((0, 1, 0, 0, 0))
         seen.append(card["offset_mv"])
@@ -330,9 +332,10 @@ def test_chained_calibration_holds_the_global_offset_and_restores_it(scan, monke
     monkeypatch.setattr(amd_references, "run_reference_scan", algorithm)
     with amd_scan_diagnostics() as diag:
         report = amd_references.calibrate_references(
-            card.copy(), diag, lact_active=False, global_offset_mv=-10
+            card.copy(), diag, lact_active=False, global_offset_mv=-10, per_reference=False
         )
     assert report is not None and report["held_global_offset_mv"] == -10
+    assert report["reference_probes"] == "joint"
     assert seen == [-10, -10]
     assert card["offset_mv"] == 0 and not state["leased"]
     held = [

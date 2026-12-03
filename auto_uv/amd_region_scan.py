@@ -213,9 +213,23 @@ def _rejection(row: dict, stock: dict, objective: str) -> str | None:
     return None
 
 
-def describe_reference_scan() -> str:
+def describe_reference_scan(per_reference: bool = True) -> str:
+    depth = _MAX_STEPS * _STEP_Q2 / 4
+    if not per_reference:
+        return (
+            f"Lower the factory voltage references that the stock run measures together in 6.25 mV steps, down to "
+            f"{depth:g} mV below their starting values. Stop at the first failure; after two steps, a reference whose "
+            "measured rail does not follow returns to its starting value. Keep one step above the deepest pass. "
+            "Each change temporarily uploads the board’s power table and reinitializes GPU power management. "
+            "Each probe runs 30 s of OpenCL and 60 s of Q2RTX against a 60 s stock Q2RTX baseline; an Efficiency "
+            "winner gets a 120 s stock baseline and 120 s of each workload "
+            "(about 3–13 minutes of workloads, plus startup and restoration). "
+            "Efficiency needs at least 6 mV lower measured mean VDDGFX in each changed region "
+            "at mean clocks within 1% of stock. Rank Efficiency by FPS/W and Performance by FPS, "
+            "and restore the starting table between trials and on exit."
+        )
     return (
-        f"Test five factory voltage references individually in 6.25 mV steps down to {_MAX_STEPS * _STEP_Q2 / 4:g} mV below their starting values, "
+        f"Test five factory voltage references individually in 6.25 mV steps down to {depth:g} mV below their starting values, "
         "stopping a reference at its first failure, or after two steps when the measured rail does not follow, "
         "and selecting it at least one step above its deepest pass. "
         "Each change temporarily uploads the board’s power table and reinitializes GPU power management. "
@@ -241,7 +255,9 @@ def calibration_clock_range(card: dict, profile: str) -> tuple[int, int] | None:
     return None
 
 
-def calibration_plan(profile: str, card: dict, clock_target: int | None = None) -> str:
+def calibration_plan(
+    profile: str, card: dict, clock_target: int | None = None, *, per_reference: bool = True
+) -> str:
     if profile == "six-zone":
         data = card["voltage_boundaries"]
         plan = describe_boundary_scan(
@@ -249,7 +265,7 @@ def calibration_plan(profile: str, card: dict, clock_target: int | None = None) 
             tuple((x["min_mv"], x["max_mv"]) for x in data),
         )
     else:
-        plan = describe_reference_scan()
+        plan = describe_reference_scan(per_reference)
     if clock_target is not None:
         plan += (
             f" Then test higher core settings through {clock_target} MHz in 25 MHz steps on the verified Efficiency curve. "
@@ -300,16 +316,25 @@ def _rail_change(candidate: dict, stock: dict, index: int) -> float | None:
 
 
 def _dose_response(stock: dict, rows: list[dict]) -> list[dict]:
-    """Describe isolated reference edits against the equal-duration stock probe."""
+    """Describe reference edits against the equal-duration stock probe.
+
+    Single-reference probes isolate one input; joint probes move every covered
+    reference together, so a region's response there includes its neighbours.
+    """
     single = {
         r["steps_down"]: r for r in rows if r["stage"] == "Single-reference probe"
+    }
+    joint = {
+        max(r["steps_down"]): r for r in rows if r["stage"] == "Joint reference probe"
     }
     responses = []
     for i, control in enumerate(stock["regions"]):
         observations = []
         for depth in _DEPTHS:
             steps = tuple(depth if n == i else 0 for n in range(5))
-            trial = single.get(steps, {})
+            trial = single.get(steps) or joint.get(depth, {})
+            if trial.get("steps_down", steps)[i] != depth:
+                trial = {}
             region = trial["regions"][i] if trial.get("outcome") == "passed" else {}
             count = region.get("sample_count", 0)
             clock = region.get("avg_clock_mhz")
@@ -351,6 +376,7 @@ def _dose_response(stock: dict, rows: list[dict]) -> list[dict]:
                 "stock_mean_vddgfx_mv": control["avg_voltage_mv"],
                 "stock_mean_clock_mhz": control["avg_clock_mhz"],
                 "probes": observations,
+                "probe_inputs": "all covered references together" if joint else "this reference alone",
                 "status": f"{len(matched)} of {_MAX_STEPS} depths measured at matched clocks"
                 if tracking is not None
                 else "insufficient matched coverage",
@@ -358,6 +384,103 @@ def _dose_response(stock: dict, rows: list[dict]) -> list[dict]:
             }
         )
     return responses
+
+
+def _qualify(
+    candidate: dict,
+    stock: dict,
+    indices: list[int],
+    log: Callable[[str], None],
+    qualified: dict[tuple[int, str], list[dict]],
+) -> None:
+    steps = candidate["steps_down"]
+    objectives = set()
+    for obj in _METRICS:
+        reason = _rejection(candidate, stock, obj)
+        if reason:
+            log(f"Probe {steps} rejected for {obj}: {reason}")
+        else:
+            objectives.add(obj)
+            for i in indices:
+                qualified.setdefault((i, obj), []).append(candidate)
+    log(f"Probe {steps}: {'/'.join(sorted(objectives)) or 'no ranking gain'}")
+
+
+def _probe_each(
+    trial: Callable[..., dict | None],
+    covered: set[int],
+    stock: dict,
+    seconds: int,
+    log: Callable[[str], None],
+    qualified: dict[tuple[int, str], list[dict]],
+    deepest_pass: dict[int, int],
+) -> None:
+    """Probe each reference alone, so the dose response isolates it."""
+    for depth in _DEPTHS:
+        for i in sorted(covered):
+            steps = tuple(depth if n == i else 0 for n in range(5))
+            candidate = trial(steps, seconds, "Single-reference probe")
+            if candidate is None:
+                covered.discard(i)
+                continue
+            deepest_pass[i] = depth
+            if candidate["regions"][i]["sample_count"] < _MIN_SAMPLES:
+                covered.discard(i)
+                log(
+                    f"Skipped further tests at reference {i + 1}: fewer than three trial samples"
+                )
+                continue
+            _qualify(candidate, stock, [i], log, qualified)
+            change = _rail_change(candidate, stock, i)
+            if depth >= _NO_RESPONSE_DEPTH and change is not None and change > -_NO_RESPONSE_MV:
+                covered.discard(i)
+                log(
+                    f"Reference {i + 1}: the rail moved {change:+.1f} mV after "
+                    f"{depth * _STEP_Q2 / 4:g} mV of input; stopping, the firmware is not following it"
+                )
+
+
+def _probe_together(
+    trial: Callable[..., dict | None],
+    covered: set[int],
+    stock: dict,
+    seconds: int,
+    log: Callable[[str], None],
+    qualified: dict[tuple[int, str], list[dict]],
+    deepest_pass: dict[int, int],
+) -> None:
+    """Lower every covered reference by the same depth: one probe per depth."""
+    indices = sorted(covered)
+    for depth in _DEPTHS:
+        if not indices:
+            return
+        steps = tuple(depth if n in covered else 0 for n in range(5))
+        candidate = trial(steps, seconds, "Joint reference probe")
+        if candidate is None:
+            return
+        for i in indices:
+            deepest_pass[i] = depth
+        thin = [i + 1 for i in indices if candidate["regions"][i]["sample_count"] < _MIN_SAMPLES]
+        if thin:
+            log(f"Stopping joint probes: fewer than three trial samples at references {thin}")
+            return
+        _qualify(candidate, stock, indices, log, qualified)
+        if depth < _NO_RESPONSE_DEPTH:
+            continue
+        # Like the per-reference rule: a region whose rail ignores the input
+        # leaves the vector, so it cannot veto the references that do follow.
+        for i in indices:
+            change = _rail_change(candidate, stock, i)
+            if change is not None and change > -_NO_RESPONSE_MV:
+                covered.discard(i)
+                log(
+                    f"Reference {i + 1}: the rail moved {change:+.1f} mV after "
+                    f"{depth * _STEP_Q2 / 4:g} mV of input; leaving it at its starting value"
+                )
+        indices = sorted(covered)
+        if not indices:
+            log("No reference region follows its input; stopping the joint probes")
+            return
 
 
 def run_reference_scan(
@@ -369,8 +492,14 @@ def run_reference_scan(
     journal_path: Path,
     probe_seconds: int = 60,
     final_seconds: int = 120,
+    per_reference: bool = True,
 ) -> dict:
-    """Measure under an exclusive daemon lease. Each callback must verify its hardware readbacks."""
+    """Measure under an exclusive daemon lease. Each callback must verify its hardware readbacks.
+
+    ``per_reference`` probes each reference alone for an isolated dose response. Without it, all
+    covered references move together: four probes instead of twenty and one confirmation, which
+    keeps a chained Auto UV run inside the global scan's time budget.
+    """
     original = _references(original_q2)
     if (
         type(probe_seconds) is not int
@@ -446,9 +575,14 @@ def run_reference_scan(
             )
         return row
 
-    full_stock = baseline(final_seconds, "Full stock baseline")
-    short_stock = baseline(probe_seconds, "Probe stock baseline")
-    _drift(full_stock, short_stock)
+    if per_reference:
+        full_stock = baseline(final_seconds, "Full stock baseline")
+        short_stock = baseline(probe_seconds, "Probe stock baseline")
+        _drift(full_stock, short_stock)
+    else:
+        # One equal-length control for the probes; a full-length one runs only
+        # when a probe qualifies, right before its confirmation.
+        full_stock = short_stock = baseline(probe_seconds, "Probe stock baseline")
     covered = {
         i
         for i in range(5)
@@ -462,36 +596,10 @@ def run_reference_scan(
         log(f"Reference {i + 1} stays at baseline: fewer than three stock samples")
     qualified: dict[tuple[int, str], list[dict]] = {}
     deepest_pass = dict.fromkeys(range(5), 0)
-    for depth in _DEPTHS:
-        for i in sorted(covered):
-            steps = tuple(depth if n == i else 0 for n in range(5))
-            candidate = trial(steps, probe_seconds, "Single-reference probe")
-            if candidate is None:
-                covered.discard(i)
-                continue
-            deepest_pass[i] = depth
-            if candidate["regions"][i]["sample_count"] < _MIN_SAMPLES:
-                covered.discard(i)
-                log(
-                    f"Skipped further tests at reference {i + 1}: fewer than three trial samples"
-                )
-                continue
-            objectives = set()
-            for obj in _METRICS:
-                reason = _rejection(candidate, short_stock, obj)
-                if reason:
-                    log(f"Probe {steps} rejected for {obj}: {reason}")
-                else:
-                    objectives.add(obj)
-                    qualified.setdefault((i, obj), []).append(candidate)
-            log(f"Probe {steps}: {'/'.join(sorted(objectives)) or 'no ranking gain'}")
-            change = _rail_change(candidate, short_stock, i)
-            if depth >= _NO_RESPONSE_DEPTH and change is not None and change > -_NO_RESPONSE_MV:
-                covered.discard(i)
-                log(
-                    f"Reference {i + 1}: the rail moved {change:+.1f} mV after "
-                    f"{depth * _STEP_Q2 / 4:g} mV of input; stopping, the firmware is not following it"
-                )
+    if per_reference:
+        _probe_each(trial, covered, short_stock, probe_seconds, log, qualified, deepest_pass)
+    else:
+        _probe_together(trial, covered, short_stock, probe_seconds, log, qualified, deepest_pass)
     # Like the global scan's back-off, keep one step above the deepest pass:
     # the edge itself passed only a 60 s probe. Confirm only the best remaining
     # probe per reference and objective; all probes still feed the dose response.
@@ -521,6 +629,10 @@ def run_reference_scan(
         if drift:
             log(f"{drift}; skipping confirmations and keeping the starting table")
             proposals = []
+        if not per_reference:
+            # The 60 s probe control has served the drift check; rank the
+            # 120 s confirmation against the equal-length control.
+            full_stock = confirm_stock
     else:
         log("No probe qualified for Efficiency; skipping the confirmation baselines")
         confirm_stock = full_stock
@@ -542,7 +654,10 @@ def run_reference_scan(
                 log(f"Full measurements qualify {steps} for {obj}")
 
     for steps in proposals:
-        confirm(steps, "Full single-reference confirmation")
+        confirm(
+            steps,
+            "Full single-reference confirmation" if per_reference else "Full joint-reference confirmation",
+        )
     combinations: set[tuple[int, ...]] = set()
     for obj, metric in _METRICS.items():
         vector = tuple(
@@ -553,17 +668,19 @@ def run_reference_scan(
             )["steps_down"][i]
             for i in range(5)
         )
-        if sum(s != 0 for s in vector) > 1:
+        if per_reference and sum(s != 0 for s in vector) > 1:
             combinations.add(vector)
     for steps in sorted(combinations, key=lambda x: (sum(x), x)):
         confirm(steps, "Full combined-reference confirmation")
     confirmed_any = any(confirmed.values())
+    # A joint run confirms one vector right after its own stock control, so a
+    # closing baseline would add minutes without a second candidate to rank.
     closing = (
         baseline(final_seconds, "Final stock baseline")
-        if confirmed_any and not drift
+        if per_reference and confirmed_any and not drift
         else confirm_stock
     )
-    if confirmed_any and not drift:
+    if per_reference and confirmed_any and not drift:
         drift = _drift_reason(full_stock, closing) or _drift_reason(
             confirm_stock, closing
         )
