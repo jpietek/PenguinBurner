@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 pub const DRIVER: &str = "/sys/bus/pci/drivers/amdgpu";
 const OD: &str = "pp_od_clk_voltage";
 const FLOOR_MV: i32 = -150;
+const RX_6600_XT: &str = "AMD Radeon RX 6600 XT";
+const RX_6600: &str = "AMD Radeon RX 6600";
 pub(crate) const LACT_REASON: &str =
     "LACT is managing GPU tuning. Stop it with: sudo systemctl stop lactd";
 const OVERDRIVE_OFF: &str = concat!(
@@ -48,7 +50,8 @@ fn range(values: &str, unit: &str) -> Option<(i32, i32)> {
 }
 
 impl Overdrive {
-    fn parse(text: &str, navi23_desktop: bool) -> Self {
+    fn parse(text: &str, model: Option<&str>) -> Self {
+        let navi23_desktop = model.is_some();
         let mut result = Self::default();
         let mut section = "";
         let mut saw_voltage_range = false;
@@ -149,7 +152,7 @@ impl Overdrive {
         }
         // Navi 23's sienna_cichlid driver prints only clock bounds in OD_RANGE,
         // even when its signed global voltage-offset setter is implemented.
-        // This is our deliberately narrow test envelope, not a firmware bound.
+        // The desktop models have separate experimental software cutoffs.
         if let (true, Some((lo, hi)), Some(min), Some(max)) = (
             navi23_desktop,
             clock_range,
@@ -171,7 +174,7 @@ impl Overdrive {
                     }
                 }
                 if !saw_voltage_range && result.offset_mv.is_some() {
-                    result.min_offset_mv = Some(-30);
+                    result.min_offset_mv = Some(if model == Some(RX_6600_XT) { -110 } else { -30 });
                     result.max_offset_mv = Some(0);
                     result.offset_range_source = Some("navi23-experimental");
                 }
@@ -204,8 +207,8 @@ impl Overdrive {
 // Lower-case hexadecimal values are the kernel's PCI sysfs representation.
 fn experimental_model(device_id: &str, revision: Option<&str>) -> Option<&'static str> {
     match (device_id, revision) {
-        ("0x73ff", Some("0xc1")) => Some("AMD Radeon RX 6600 XT"),
-        ("0x73ff", Some("0xc7")) => Some("AMD Radeon RX 6600"),
+        ("0x73ff", Some("0xc1")) => Some(RX_6600_XT),
+        ("0x73ff", Some("0xc7")) => Some(RX_6600),
         _ => None,
     }
 }
@@ -306,7 +309,7 @@ pub fn cards(driver: &Path, lact: bool) -> io::Result<Vec<Card>> {
             .or_else(|| model.map(str::to_owned))
             .unwrap_or_else(|| format!("AMD Radeon {device_id}"));
         let mut od = fs::read_to_string(device.join(OD))
-            .map(|text| Overdrive::parse(&text, model.is_some()))
+            .map(|text| Overdrive::parse(&text, model))
             .unwrap_or_default();
         let boundaries = boundaries::status(&device, &device_id, &od, lact);
         boundaries.restrict_scalar_range(&mut od);
@@ -317,7 +320,7 @@ pub fn cards(driver: &Path, lact: bool) -> io::Result<Vec<Card>> {
                 .scalar_reason(od.offset_mv)
                 .or_else(|| od.reason())
         };
-        let calibration_references_mv = if model == Some("AMD Radeon RX 6600 XT") {
+        let calibration_references_mv = if model == Some(RX_6600_XT) {
             fs::read(device.join("pp_table"))
                 .ok()
                 .and_then(|table| navi23_reference_mv(&table))
@@ -370,8 +373,7 @@ pub fn read_table(device: &Path) -> io::Result<Overdrive> {
         experimental_model(
             &read_trimmed(&device.join("device"))?,
             read_trimmed(&device.join("revision")).ok().as_deref(),
-        )
-        .is_some(),
+        ),
     ))
 }
 
@@ -712,7 +714,7 @@ mod tests {
 
     #[test]
     fn parse_reported_ranges_and_absolute_or_offset_clocks() {
-        let rdna4 = Overdrive::parse(RDNA4, false);
+        let rdna4 = Overdrive::parse(RDNA4, None);
         assert_eq!(rdna4.reason(), None);
         assert_eq!(rdna4.sclk_limit_max_mhz, None);
         assert_eq!(rdna4.offset_range_source, Some("driver"));
@@ -721,7 +723,7 @@ mod tests {
         assert_eq!(rdna4.offset_mv, Some(-110));
         assert!(rdna4.permits(-150));
         assert!(!rdna4.permits(-151));
-        let rdna3 = Overdrive::parse(&format!("{RDNA2}\nVDDGFX_OFFSET: -100mV 10mV\n"), false);
+        let rdna3 = Overdrive::parse(&format!("{RDNA2}\nVDDGFX_OFFSET: -100mV 10mV\n"), None);
         assert_eq!(rdna3.offset_range_source, Some("driver"));
         assert_eq!(rdna3.sclk_max_mhz, Some(2491));
         assert_eq!(rdna3.sclk_limit_max_mhz, None);
@@ -735,7 +737,7 @@ mod tests {
     fn signed_core_range_requires_one_matching_section_and_one_valid_driver_range() {
         let clock_range = "SCLK_OFFSET: -500Mhz 1000Mhz";
         let section = "OD_SCLK_OFFSET:\n300Mhz";
-        let good = Overdrive::parse(RDNA4, false);
+        let good = Overdrive::parse(RDNA4, None);
         assert_eq!(
             (good.sclk_offset_min_mhz, good.sclk_offset_max_mhz),
             (Some(-500), Some(1000))
@@ -752,26 +754,33 @@ mod tests {
             RDNA4.replace(section, &format!("{section}\nOD_SCLK:")),
             RDNA4.replace(section, "OD_SCLK_OFFSET:\ninvalid"),
         ] {
-            let card = Overdrive::parse(&table, false);
+            let card = Overdrive::parse(&table, None);
             assert!(card.sclk_offset_min_mhz.is_none() && card.sclk_offset_max_mhz.is_none());
             assert!(card.permits(-10));
         }
-        let mixed = Overdrive::parse(&format!("{RDNA2}\nOD_SCLK_OFFSET:\ninvalid"), true);
+        let mixed = Overdrive::parse(&format!("{RDNA2}\nOD_SCLK_OFFSET:\ninvalid"), Some(RX_6600));
         assert!(mixed.sclk_limit_max_mhz.is_none() && mixed.sclk_offset_max_mhz.is_none());
     }
 
     #[test]
     fn range_less_navi23_requires_positive_identity_and_recoverable_offset() {
-        let card = Overdrive::parse(RDNA2, true);
+        let card = Overdrive::parse(RDNA2, Some(RX_6600));
         assert_eq!(card.reason(), None);
         assert_eq!(card.offset_range_source, Some("navi23-experimental"));
         assert_eq!(card.sclk_limit_max_mhz, Some(3000));
         assert_eq!(card.mclk_max_mhz, Some(1000));
         assert_eq!(card.mclk_limit_max_mhz, Some(1200));
         assert!(card.permits(-30) && !card.permits(-31));
-        let outside = Overdrive::parse(&RDNA2.replace("0mV", "-40mV"), true);
+        let outside = Overdrive::parse(&RDNA2.replace("0mV", "-40mV"), Some(RX_6600));
         assert!(outside.reason().unwrap().contains("recoverable"));
-        let unknown = Overdrive::parse(RDNA2, false);
+        let xt = Overdrive::parse(RDNA2, Some(RX_6600_XT));
+        assert!(xt.permits(-110) && !xt.permits(-111));
+        let bounded = Overdrive::parse(
+            &format!("{RDNA2}\nVDDGFX_OFFSET: -50mV 0mV"),
+            Some(RX_6600_XT),
+        );
+        assert!(bounded.permits(-50) && !bounded.permits(-51));
+        let unknown = Overdrive::parse(RDNA2, None);
         assert!(unknown.min_offset_mv.is_none());
         for broken in [
             RDNA2.replace("OD_VDDGFX_OFFSET:", "OTHER:"),
@@ -781,7 +790,7 @@ mod tests {
             format!("{RDNA2}\nVDDGFX_OFFSET:"),
             format!("{RDNA2}\nVDDGFX_OFFSET: -30W 0mV"),
         ] {
-            let card = Overdrive::parse(&broken, true);
+            let card = Overdrive::parse(&broken, Some(RX_6600));
             assert!(!card.permits(-10) && card.reason().is_some(), "{broken}");
         }
     }

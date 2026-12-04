@@ -24,7 +24,11 @@ from runtime.daemon_client import (
     daemon_status,
     require_daemon_capabilities,
 )
-from runtime.support.amd_scan_diagnostics import amd_scan_diagnostics, environment_lines
+from runtime.support.amd_scan_diagnostics import (
+    amd_scan_diagnostics,
+    environment_lines,
+    radeon_region_meter,
+)
 from stability.amd_opencl import check_amd_opencl
 from stability.amd_preflight import radeon_workload_checks
 from stability.q2rtx.radeon import (
@@ -62,7 +66,7 @@ def add_amd_arguments(parser):
         "--amd-step-mv",
         choices=amd_sweep.STEP_OPTIONS_MV,
         type=int,
-        help="Voltage step in mV (desktop Navi 23 fallback defaults to 5, other cards to 10).",
+        help="Voltage step in mV (5 on RX 6600 XT and range-less desktop Navi 23, otherwise 10).",
     )
     parser.add_argument(
         "--amd-floor-mv",
@@ -79,7 +83,7 @@ def add_amd_arguments(parser):
     parser.add_argument(
         "--amd-profile",
         choices=("efficiency", "performance", "five-zone", "six-zone"),
-        help="Efficiency lowers the global offset. Performance also scans higher clocks. Five-zone tests RX 6600 XT calibration references. Six-zone tests signed boundaries on supported Navi31/Navi48 drivers.",
+        help="Efficiency tests each global step on RX 6600 XT, then calibrates its five references. Performance also scans higher clocks. Five-zone tests the references alone. Six-zone tests signed boundaries on supported Navi31/Navi48 drivers.",
     )
     memory = parser.add_mutually_exclusive_group()
     memory.add_argument(
@@ -174,6 +178,17 @@ def _workload_checks(pci, diag):
         )
 
 
+def _measure_voltage(pci, seconds, *, log):
+    with radeon_region_meter(pci, None, log=log) as meter:
+        summary = benchmark_amd_q2rtx(pci, seconds, log=log, progress=meter.progress)
+    try:
+        return meter.result(summary.fps_avg, summary.measured_s)
+    except RuntimeError as exc:
+        # Rendering completed. Keep its FPS and explain missing rail/power evidence.
+        log(f"Q2RTX power/voltage comparison unavailable: {exc}")
+        return {"avg_fps": summary.fps_avg, "measured_s": summary.measured_s}
+
+
 def _calibration_stage(pci, card, diag, offset_mv):
     """Stage 2 of a chained RX 6600 XT run: five-point calibration on the global result.
 
@@ -202,7 +217,7 @@ def _calibration_stage(pci, card, diag, offset_mv):
             "Ctrl+C keeps the stage 1 result; --amd-skip-calibration skips this stage next time."
         )
         stage = calibrate_references(
-            current, diag, lact_active=lact, global_offset_mv=offset_mv, per_reference=False
+            current, diag, lact_active=lact, global_offset_mv=offset_mv
         )
         return stage, False
     except KeyboardInterrupt:
@@ -335,12 +350,14 @@ def _run(args, diag):
         if memory_target is not None
         else ()
     )
+    full_ladder = amd_sweep.uses_full_voltage_ladder(card)
     plan = [
         f"{profile.title()} · {card.get('name') or 'Radeon'} ({pci}), starting offset {original:+d} mV.",
         amd_sweep.describe_offsets(
-            offsets, clock_rung_count=len(cores), memory_rung_count=len(memories), signed_core=signed_core
+            offsets, clock_rung_count=len(cores), memory_rung_count=len(memories), signed_core=signed_core,
+            full_voltage_ladder=full_ladder,
         ),
-        "Voltage bounds omitted by the driver; the desktop Navi 23 test cutoff is -30 mV."
+        f"Voltage bounds omitted by the driver; the daemon test cutoff is {limits[0]} mV."
         if card.get("offset_range_source") == "navi23-experimental"
         else "Scan limited by driver and software bounds.",
         (f"Signed core offset {baseline_clock:+d} → {target:+d} MHz (+{boost} MHz)." if signed_core
@@ -360,20 +377,23 @@ def _run(args, diag):
     stage2_reason = None
     if calibrate:
         plan.append(
-            "Stage 2: hold the verified global offset and fine-tune five calibration points at the "
-            "original core ceiling, usually 5–10 more minutes (skip with --amd-skip-calibration)."
+            "Stage 2: hold the verified global offset and test the five firmware references individually "
+            "where the workload has coverage. Broad coverage can take over an hour."
         )
-    elif not args.amd_skip_calibration and card.get("calibration_references_mv"):
+    elif args.amd_skip_calibration and (full_ladder or card.get("calibration_references_mv")):
+        stage2_reason = "Disabled by the scan option --amd-skip-calibration."
+    elif full_ladder or card.get("calibration_references_mv"):
         stage2_reason = (
             "LACT is managing GPU tuning."
             if status.get("lact_active")
             else card.get("reference_reason") or "Five-point calibration is unavailable."
         )
+    if stage2_reason:
         plan.append(f"Stage 2 (five-point calibration) will be skipped: {stage2_reason}")
     if diag is None:
         print("\n".join(plan), flush=True)
         if calibrate:
-            calibrate_references(card, None, lact_active=False, per_reference=False)
+            calibrate_references(card, None, lact_active=False)
         return 0
     for line in plan:
         diag.log(line)
@@ -477,6 +497,7 @@ def _run(args, diag):
                     clock_ceiling_mhz=None if signed_core else target,
                     signed_core=signed_core,
                     clock_offset_target_mhz=target if signed_core else None,
+                    measure_voltage=(lambda bdf, seconds: _measure_voltage(bdf, seconds, log=diag.log)) if full_ladder else None,
                     measure_core_fps=(lambda bdf, seconds: benchmark_amd_q2rtx(bdf, seconds, log=diag.log).fps_avg)
                     if signed_core and performance else None,
                     memory_ceiling_mhz=memory_target,
@@ -538,6 +559,8 @@ def _run(args, diag):
         "planned_offsets_mv": list(offsets),
         "calibration": {"skipped": stage2_reason} if stage2_reason else None,
     }
+    if result.voltage_search_stop:
+        diag.log(amd_sweep.voltage_ladder_summary(report))
     interrupted = False
     if calibrate:
         # Keep the verified global result even if stage 2 is stopped or the machine hangs.

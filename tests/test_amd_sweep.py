@@ -444,3 +444,38 @@ def test_run_stopped_on_the_stock_rung_does_not_block_the_next_scan(tmp_path):
     assert _previous_limit(journal) == -30
     journal.write_text('{"in_progress_mv": -15, "limit_mv": -30}')
     assert _previous_limit(journal) == -15
+
+
+@pytest.mark.parametrize("final_failure", [False, True])
+def test_full_voltage_ladder_retreats_from_failures_and_remembers_them(tmp_path, final_failure):
+    offset = [-5]
+    renders = []
+
+    def stress(_bdf, seconds):
+        return not (final_failure and offset[-1] == -70 and seconds == 120)
+
+    def graphics(_bdf, _seconds):
+        renders.append(offset[-1])
+        return final_failure or offset[-1] != -55
+
+    def scan():
+        return run_amd_scan(
+            CARD, board_id=BOARD, voltage_range_mv=(-70, 0), step_mv=5,
+            read_offset=lambda: offset[-1], write_offset=offset.append,
+            stress=stress, graphics_check=graphics, measure_voltage=lambda *_: {"offset": offset[-1]},
+            journal_dir=tmp_path,
+        )
+
+    result = scan()
+    failed = -70 if final_failure else -55
+    assert result.first_unstable_mv == failed
+    assert result.tested_offsets_mv == tuple(range(-5, failed - 1, -5))
+    assert renders == [-5, *result.tested_offsets_mv]
+    assert result.verified_offset_mv == (-50 if final_failure else -30)
+    assert result.stock_q2rtx == {"offset": 0}
+    assert result.verified_voltage_q2rtx == {"offset": result.verified_offset_mv}
+    assert offset[-1] == -5
+    retry = scan()
+    assert min(retry.tested_offsets_mv) > failed
+    assert retry.verified_offset_mv >= failed + 20
+    assert retry.first_unstable_mv is None and offset[-1] == -5

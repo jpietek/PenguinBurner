@@ -30,6 +30,8 @@ def status_socket(monkeypatch, tmp_path):
             },
             {
                 "name": "RX 6600 XT",
+                "device_id": "0x73ff",
+                "device_revision": "0xc1",
                 "board_id": "private-6600-board",
                 "calibration_references_mv": [750, 850, 950, 1050, 1200],
                 "can_test_references": True,
@@ -40,7 +42,7 @@ def status_socket(monkeypatch, tmp_path):
                 "mclk_limit_max_mhz": 1100,
                 "pci_bus_id": "0001:03:00.0",
                 "offset_mv": -5,
-                "min_offset_mv": -30,
+                "min_offset_mv": -110,
                 "max_offset_mv": 0,
                 "can_set_offset": True,
                 "offset_range_source": "navi23-experimental",
@@ -97,9 +99,10 @@ def test_setup_scan_targets_selected_card_and_stops_gracefully(
     dialog = page.radeon_dialog
     assert dialog.nvidia_button.isEnabled()
     dialog.cards.setCurrentIndex(1)
-    assert "experimental Navi 23 scan range -30 to 0 mV" in dialog.details.text()
-    assert dialog.step.currentData() == 5 and dialog.floor.value() == -30
-    assert "7–8 min" in dialog.plan.text()  # -10, -20, -30 mV, or one 5 mV fill-in after a failure
+    assert "experimental Navi 23 scan range -110 to 0 mV" in dialog.details.text()
+    assert dialog.step.currentData() == 5 and dialog.floor.value() == -110
+    assert "every 5 mV step through -110 mV" in dialog.plan.text()
+    assert "18 min" in dialog.plan.text()
     assert not dialog.output.isVisible()
     assert dialog.profile.currentData() == "efficiency" and not dialog.boost.isVisible()
     dialog.profile.setCurrentIndex(dialog.profile.findData("performance"))
@@ -519,6 +522,10 @@ def test_chained_result_reports_the_calibration_stage():
     )
     fallback = {"measured_profiles": {"efficiency": {"references_mv": refs, "stock_fallback": True}}}
     assert "no measured gain" in _verified_result({**base, "calibration": fallback}, vram_requested=False)
+    fallback["reference_dose_response"] = [
+        {"probes": [{"matched_vddgfx_change_mv": delta}]} for delta in (None, None, 0.0, -6.25, None)
+    ]
+    assert "2 of 5 references" in _verified_result({**base, "calibration": fallback}, vram_requested=False)
     failed = {**base, "calibration": {"error": "OpenCL failed"}}
     assert _verified_result(failed, vram_requested=False).endswith("Five-point calibration: OpenCL failed")
 

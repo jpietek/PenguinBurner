@@ -12,6 +12,7 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import TypeVar
 
 from common.atomic_write import atomic_write_json
 from common.penguin_burner_paths import default_user_config_dir
@@ -20,6 +21,8 @@ from stability.amd_opencl import (
     check_amd_opencl,
     normalize_pci_bdf,
 )
+
+_WorkloadResult = TypeVar("_WorkloadResult")
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +38,10 @@ class AmdScanResult:
     voltage_only_q2rtx_fps: float | None = None
     verified_q2rtx_fps: float | None = None
     core_q2rtx_trials: tuple[dict[str, int | float], ...] = ()
+    tested_offsets_mv: tuple[int, ...] = ()
+    voltage_search_stop: str | None = None
+    stock_q2rtx: dict | None = None
+    verified_voltage_q2rtx: dict | None = None
 
 
 def _previous_limit(journal: Path, *, clock: bool = False, signed: bool = False) -> int | None:
@@ -69,8 +76,45 @@ SCAN_FLOOR_MV = -110
 STEP_OPTIONS_MV = (1, 5, 10)
 
 
+def uses_full_voltage_ladder(card: dict) -> bool:
+    return (card.get("device_id"), card.get("device_revision")) == ("0x73ff", "0xc1")
+
+
+def voltage_probe_seconds(offset_mv: int) -> tuple[int, int]:
+    """OpenCL and measured Q2RTX seconds for an RX 6600 XT global offset."""
+    if offset_mv >= -30:
+        return 5, 10
+    if offset_mv >= -60:
+        return 10, 20
+    return 15, 30
+
+
+def voltage_ladder_summary(report: dict) -> str:
+    if not report.get("voltage_search_stop"):
+        return ""
+    text = (
+        f"Voltage search stopped ({report['voltage_search_stop']}). "
+        f"Deepest short pass {report['deepest_passed_mv']:+d} mV, fully verified {report['verified_offset_mv']:+d} mV."
+    )
+    stock, final = report.get("stock_q2rtx") or {}, report.get("verified_voltage_q2rtx") or {}
+    if not all(row.get("avg_power_w", 0) > 0 for row in (stock, final)):
+        return text + " Insufficient telemetry to measure voltage and power savings."
+    comparisons = []
+    for row in (stock, final):
+        fps, watts = row["avg_fps"], row["avg_power_w"]
+        comparisons.append(
+            f"{row['avg_voltage_mv']:.0f} mV, {row['avg_clock_mhz']:.0f} MHz, "
+            f"{watts:.1f} W, {fps:.1f} FPS ({fps / watts:.3f} FPS/W)"
+        )
+    watts_delta = final["avg_power_w"] - stock["avg_power_w"]
+    return (
+        f"{text} Q2RTX at zero offset averaged {comparisons[0]}. "
+        f"The verified offset averaged {comparisons[1]} ({watts_delta:+.1f} W vs zero offset)."
+    )
+
+
 def default_step_mv(card: dict) -> int:
-    return 5 if card.get("offset_range_source") == "navi23-experimental" else 10
+    return 5 if uses_full_voltage_ladder(card) or card.get("offset_range_source") == "navi23-experimental" else 10
 
 
 def _scan_journal(pci_bdf: str, board_id: str, journal_dir: Path | None, clock_mhz: int | None = None, *, signed: bool = False) -> Path:
@@ -211,8 +255,19 @@ def rung_budget(offsets: range) -> tuple[int, int]:
 
 def describe_offsets(
     offsets: range, verify: str = "both", *, clock_rung_count: int = 0, memory_rung_count: int = 0, signed_core: bool = False,
+    full_voltage_ladder: bool = False,
 ) -> str:
     values = [v for v in offsets if v < 0]
+    if full_voltage_ladder:
+        seconds = sum(sum(voltage_probe_seconds(v)) for v in values)
+        seconds += 3 * FINAL_SECONDS  # stock graphics control and both final workloads
+        seconds += (clock_rung_count + memory_rung_count) * RUNG_SECONDS
+        seconds += 2 * FINAL_SECONDS * (int(clock_rung_count > 0) + int(memory_rung_count > 0))
+        return (
+            f"Test every {abs(offsets.step)} mV step through {offsets[-1]:+d} mV. "
+            "OpenCL + Q2RTX run for 5 + 10 s through -30 mV, 10 + 20 s through -60 mV, "
+            f"then 15 + 30 s. About {math.ceil(seconds / 60)} min of workload if all steps pass, before calibration."
+        )
     strides = " then ".join(f"{s} mV" for s in search_strides(abs(offsets.step), min(values, default=0)))
     steps = f"{strides} steps from 0 down to {values[-1]} mV" if values else "0 mV"
     passing, worst = rung_budget(offsets)
@@ -232,6 +287,7 @@ def _voltage_scan(
     restore_offset: Callable[[int], None] | None, log: Callable[[str], None],
     graphics_check: Callable[[str, int], bool] | None, stress: Callable[[str, int], bool],
     rung_seconds: int, final_seconds: int,
+    measure_voltage: Callable[[str, int], dict] | None,
 ) -> AmdScanResult:
     def record(current: int | None) -> None:
         atomic_write_json(journal, {"in_progress_mv": current, "limit_mv": limit}, durable=True)
@@ -241,16 +297,18 @@ def _voltage_scan(
         if actual != expected:
             raise RuntimeError(f"Offset readback on {bdf} reported {actual!r} mV, expected {expected} mV")
 
-    def trial(offset: int, seconds: int, stage: str) -> bool:
-        nonlocal changed, limit
-        log(f"{stage} at {offset:+d} mV for {seconds}s")
+    def apply(offset: int) -> None:
+        nonlocal changed
         record(offset)
         if read_offset() != offset:
             changed = True  # a failing write can still have changed live state
             write_offset(offset)
         verify_offset(offset)
+
+    def check(offset: int, seconds: int, workload: Callable[[str, int], _WorkloadResult]) -> _WorkloadResult:
+        nonlocal limit
         try:
-            passed = stress(bdf, seconds)
+            result = workload(bdf, seconds)
         except AmdWorkloadInterrupted:
             if offset < 0:
                 limit = offset
@@ -262,7 +320,7 @@ def _voltage_scan(
             if offset < 0:
                 limit = offset
             raise
-        return passed
+        return result
 
     log(f"Checking OpenCL on PCI {bdf} before the scan")
     if not stress(bdf, 0):
@@ -273,42 +331,74 @@ def _voltage_scan(
             raise RuntimeError(f"Q2RTX preflight failed on {bdf}")
     changed = False
     try:
+        tested: list[int] = []
+        prior_limit = limit
+        stock = None
+        measured = None
+
+        if measure_voltage is not None:
+            log(f"Measuring 0 mV stock-offset graphics baseline for {final_seconds}s")
+            apply(0)
+            stock = check(0, final_seconds, measure_voltage)
+
         def rung(offset: int) -> bool:
             nonlocal limit
-            if trial(offset, rung_seconds, "Testing"):
+            tested.append(offset)
+            compute_s, render_s = voltage_probe_seconds(offset) if measure_voltage else (rung_seconds, 0)
+            log(f"Testing at {offset:+d} mV for {compute_s}s OpenCL" + (f" and {render_s}s Q2RTX" if render_s else ""))
+            apply(offset)
+            if check(offset, compute_s, stress) and (
+                not render_s or (graphics_check is not None and check(offset, render_s, graphics_check))
+            ):
                 return True
             limit = offset
             return False
 
         values = [v for v in offsets if v < 0]
-        deepest, first_unstable = _descend(values, search_strides(abs(offsets.step), min(values, default=0)), rung)
+        strides = (abs(offsets.step),) if measure_voltage else search_strides(abs(offsets.step), min(values, default=0))
+        deepest, first_unstable = _descend(values, strides, rung)
+        # A clean end of the fully screened ladder has no observed instability
+        # boundary. Qualify that exact rung. Retain the margin after a known failure.
+        stop = None
+        if measure_voltage:
+            stop = "workload failure" if first_unstable is not None else "scan floor reached"
+            if first_unstable is None and prior_limit is not None:
+                stop = "scan floor reached with a recorded failure limit"
+            log(f"Voltage descent: {stop}. Deepest passing rung {deepest:+d} mV.")
         verified = min(0, deepest + MARGIN_MV)
-        if not trial(verified, final_seconds, "Verifying the final offset"):
-            limit = verified
-            raise RuntimeError(f"Final verification produced incorrect results at {verified:+d} mV on {bdf}")
-        if graphics_check is not None:
-            log(f"Verifying the final settings with Q2RTX at {verified:+d} mV for {final_seconds}s")
-            # Missing renderer/assets do not establish a hardware failure.
-            try:
-                graphics_passed = graphics_check(bdf, final_seconds)
-            except AmdWorkloadInterrupted:
-                if verified < 0:
-                    limit = verified
-                raise
-            if not graphics_passed:
-                raise RuntimeError("Q2RTX did not complete final verification.")
-            try:
-                verify_offset(verified)
-            except (OSError, RuntimeError):
-                if verified < 0:
-                    limit = verified
-                raise
+        if measure_voltage and first_unstable is None:
+            verified = deepest if prior_limit is None else min(
+                (v for v in tested if v >= prior_limit + MARGIN_MV), default=0,
+            )
+        while True:
+            log(f"Verifying the final offset at {verified:+d} mV for {final_seconds}s OpenCL")
+            apply(verified)
+            passed = check(verified, final_seconds, stress)
+            if passed and graphics_check is not None:
+                log(f"Verifying the final settings with Q2RTX at {verified:+d} mV for {final_seconds}s")
+                if measure_voltage:
+                    measured = check(verified, final_seconds, measure_voltage)
+                elif not check(verified, final_seconds, graphics_check):
+                    raise RuntimeError("Q2RTX did not complete final verification.")
+            if passed:
+                break
+            if verified < 0:
+                limit = verified
+            if not measure_voltage or verified == 0:
+                raise RuntimeError(f"Final verification failed at {verified:+d} mV on {bdf}")
+            first_unstable = verified
+            stop = "final verification failure"
+            verified = min((v for v in tested if v >= verified + MARGIN_MV), default=0)
+            log(f"Retrying final verification at {verified:+d} mV after the failed check.")
     finally:
         if changed:
             (restore_offset or write_offset)(original)
         verify_offset(original)
         record(None)
-    return AmdScanResult(deepest, verified, first_unstable)
+    return AmdScanResult(
+        deepest, verified, first_unstable, tested_offsets_mv=tuple(tested) if measure_voltage else (),
+        voltage_search_stop=stop, stock_q2rtx=stock, verified_voltage_q2rtx=measured,
+    )
 
 
 def _clock_scan(
@@ -384,6 +474,7 @@ def run_amd_scan(
     signed_core: bool = False,
     clock_offset_target_mhz: int | None = None,
     measure_core_fps: Callable[[str, int], float] | None = None,
+    measure_voltage: Callable[[str, int], dict] | None = None,
     restore_offset: Callable[[int], None] | None = None,
     graphics_check: Callable[[str, int], bool] | None = None,
     rung_seconds: int = RUNG_SECONDS,
@@ -401,7 +492,7 @@ def run_amd_scan(
     bdf = normalize_pci_bdf(pci_bdf)
     if mode not in (None, "efficiency", "performance"):
         raise ValueError("Choose Efficiency or Performance")
-    if mode and graphics_check is None:
+    if (mode or measure_voltage) and graphics_check is None:
         raise ValueError("Named AMD profiles require OpenCL and Q2RTX final verification")
     if rung_seconds < 1 or final_seconds < 1:
         raise ValueError("AMD stress durations must be positive")
@@ -484,7 +575,7 @@ def run_amd_scan(
         bdf, journal=journal, limit=limit, offsets=offsets, original=original,
         read_offset=voltage_at_original_clock if mode else read_offset, write_offset=write_offset,
         restore_offset=restore, log=log, graphics_check=check_graphics if graphics_check else None, stress=stress,
-        rung_seconds=rung_seconds, final_seconds=final_seconds,
+        rung_seconds=rung_seconds, final_seconds=final_seconds, measure_voltage=measure_voltage,
     )
     if not mode:
         return result

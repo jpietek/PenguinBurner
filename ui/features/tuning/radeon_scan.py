@@ -27,6 +27,8 @@ from auto_uv.amd_sweep import (
     default_step_mv,
     describe_offsets,
     preview_offsets,
+    uses_full_voltage_ladder,
+    voltage_ladder_summary,
 )
 from runtime.daemon_client import amd_status
 
@@ -82,9 +84,11 @@ def _identity(card: dict):
 
 
 def _verified_result(result: dict, *, vram_requested: bool) -> str:
-    return _scan_result(result, vram_requested=vram_requested) + _calibration_summary(
-        result.get("calibration")
-    )
+    summary = _scan_result(result, vram_requested=vram_requested)
+    comparison = voltage_ladder_summary(result)
+    if comparison:
+        summary += f"\n{comparison}"
+    return summary + _calibration_summary(result.get("calibration"))
 
 
 def _calibration_summary(stage: object) -> str:
@@ -96,12 +100,21 @@ def _calibration_summary(stage: object) -> str:
         return f"\nFive-point calibration: {problem}"
     row = (stage.get("measured_profiles") or {}).get("efficiency") or {}
     refs = row.get("references_mv") or ()
+    coverage = ""
+    responses = stage.get("reference_dose_response") or []
+    if len(responses) == 5:
+        count = sum(
+            any(probe.get("matched_vddgfx_change_mv") is not None for probe in response.get("probes", ()))
+            for response in responses
+        )
+        coverage = f" Measured voltage at comparable clocks for {count} of 5 references."
     if row.get("stock_fallback") or not refs:
-        return "\nFive-point calibration found no measured gain over the global offset."
+        return "\nFive-point calibration found no measured gain over the global offset." + coverage
     return (
         "\nFive-point calibration on top: Efficiency references "
         + ", ".join(f"{mv:g}" for mv in refs)
         + " mV (temporary; restored after the scan)."
+        + coverage
     )
 
 
@@ -606,6 +619,7 @@ class RadeonScanDialog(W.QDialog):
                     clock_rung_count=len(core_steps),
                     memory_rung_count=len(memory_steps),
                     signed_core=signed,
+                    full_voltage_ladder=uses_full_voltage_ladder(card),
                 )
                 baseline = "the original core ceiling"
                 if signed:
@@ -613,11 +627,17 @@ class RadeonScanDialog(W.QDialog):
                         f"core clock offset {original:+d} MHz"
                         if original is not None else "the starting core clock setting"
                     )
-                plan = (
-                    f"Software cutoff {record.floor} mV. Test {estimate} Setup may add time.\n"
-                    f"Efficiency tests voltage at {baseline} for {RUNG_SECONDS} s per step, then "
-                    f"adds up to {MARGIN_MV} mV of headroom and verifies with {FINAL_CHECKS} for {FINAL_SECONDS} s each."
-                )
+                if uses_full_voltage_ladder(card):
+                    verification = (
+                        f"Compare 0 mV and the finalist at {baseline} with {FINAL_SECONDS} s of measured Q2RTX. "
+                        f"Verify the finalist with {FINAL_SECONDS} s of OpenCL. After instability, allow {MARGIN_MV} mV headroom."
+                    )
+                else:
+                    verification = (
+                        f"Efficiency tests voltage at {baseline} for {RUNG_SECONDS} s per step, then "
+                        f"adds up to {MARGIN_MV} mV of headroom and verifies with {FINAL_CHECKS} for {FINAL_SECONDS} s each."
+                    )
+                plan = f"Software cutoff {record.floor} mV. {estimate} Setup may add time.\n{verification}"
                 if core_steps:
                     target = (
                         f"core clock offsets in 25 MHz steps from {original:+d} up to {core_steps[-1]:+d} MHz"
@@ -637,9 +657,11 @@ class RadeonScanDialog(W.QDialog):
                 if record.chained and record.fine_tune:
                     plan += (
                         "\nThen hold the verified offset and fine-tune five calibration points at the original"
-                        " core ceiling: usually 5–10 more minutes, at most about 20. Uncheck to skip."
+                        " core ceiling, testing each measured reference individually. Broad coverage can take over an hour."
                     )
-                elif card.get("calibration_references_mv") and not record.chained:
+                elif record.chained:
+                    plan += "\nFive-point calibration is switched off for this scan."
+                elif uses_full_voltage_ladder(card) or card.get("calibration_references_mv"):
                     reason = card.get("reference_reason") or "unavailable on this card right now"
                     plan += f"\nFive-point calibration will be skipped: {reason}"
                 plan += " The scan restores the starting settings."

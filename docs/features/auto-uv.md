@@ -2,6 +2,8 @@
 
 On the `0.9.0-amd` experimental branch, `pburn-cli --amd-status` reports Radeon capabilities, `--amd-plan [PCI-ADDRESS]` previews the trial settings, and `--amd-auto-uv [PCI-ADDRESS]` runs Efficiency. Use `--amd-profile performance` to scan higher core settings. On an RX 9070 XT, the scan raises the signed core clock offset. On supported desktop Navi 23 cards it raises the absolute clock ceiling and can also test memory with `--amd-vram-max` or `--amd-vram-boost-mhz N`. Both profiles require OpenCL and Q2RTX final checks. On a supported RX 6600 XT both profiles then fine-tune five calibration references on the verified global offset; add `--amd-skip-calibration` to skip that stage, or use `--amd-profile five-zone` to test the references alone. On qualified Navi 31 and Navi 48 cards, `--amd-profile six-zone` tests six independent voltage offsets with the optional AMDGPU kernel patch. Both experiments can test higher core clocks after calibrating voltage with `--amd-core-boost-mhz N`. See the [Linux Radeon testing guide](../release-notes-0.9.0+amd.md).
 
+RX 6600 XT global scans test every selected voltage step with OpenCL and Q2RTX, starting with 5 and 10 seconds and extending to 15 and 30 seconds at deeper offsets. At the default 5 mV step the range-less desktop XT can try up to 22 offsets through −110 mV. The report compares a 0 mV graphics baseline with the fully verified result. The subsequent calibration tests each firmware reference individually wherever the workload supplies voltage measurements.
+
 Auto-UV tests your GPU with Q2RTX and CUDA, finds stable voltage/frequency
 settings, and saves verified profiles. Choose one tier or **All tiers** for
 an Efficiency, Balanced, and Performance set.

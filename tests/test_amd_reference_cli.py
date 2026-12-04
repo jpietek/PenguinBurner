@@ -323,7 +323,7 @@ def test_chained_calibration_holds_the_global_offset_and_restores_it(scan, monke
     seen = []
 
     def algorithm(original_q2, *, set_steps, measure, log, journal_path, per_reference):
-        assert not per_reference  # the chained stage moves the references together
+        assert per_reference
         seen.append(card["offset_mv"])
         set_steps((0, 1, 0, 0, 0))
         seen.append(card["offset_mv"])
@@ -332,20 +332,20 @@ def test_chained_calibration_holds_the_global_offset_and_restores_it(scan, monke
     monkeypatch.setattr(amd_references, "run_reference_scan", algorithm)
     with amd_scan_diagnostics() as diag:
         report = amd_references.calibrate_references(
-            card.copy(), diag, lact_active=False, global_offset_mv=-10, per_reference=False
+            card.copy(), diag, lact_active=False, global_offset_mv=-90
         )
-    assert report is not None and report["held_global_offset_mv"] == -10
-    assert report["reference_probes"] == "joint"
-    assert seen == [-10, -10]
+    assert report is not None and report["held_global_offset_mv"] == -90
+    assert report["reference_probes"] == "per reference"
+    assert seen == [-90, -90]
     assert card["offset_mv"] == 0 and not state["leased"]
     held = [
         (r["expected_offset_mv"], r["target_offset_mv"])
         for r in requests
         if r["method"] == "amd_set_references"
     ]
-    assert held[:2] == [(0, 0), (0, -10)]
-    assert all(pair == (-10, -10) for pair in held[2:])
+    assert held[:2] == [(0, 0), (0, -90)]
+    assert all(pair == (-90, -90) for pair in held[2:])
     with pytest.raises(ValueError, match="boundary"):
         amd_references.calibrate_references(
-            card, None, lact_active=False, profile="six-zone", global_offset_mv=-10
+            card, None, lact_active=False, profile="six-zone", global_offset_mv=-90
         )

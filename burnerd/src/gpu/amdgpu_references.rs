@@ -752,17 +752,17 @@ pub(crate) mod tests {
             fs::write(log, format!("{before}{mv}\n"))?;
             simulate_offset(device, mv)
         };
-        assert!(trial.hold_offset(d, -5, -20).is_err());
-        assert!(trial.hold_offset(d, 0, -31).is_err());
-        trial.hold_offset(d, 0, -20).unwrap();
-        assert_eq!(read_table(d).unwrap().offset_mv, Some(-20));
+        assert!(trial.hold_offset(d, -5, -90).is_err());
+        assert!(trial.hold_offset(d, 0, -111).is_err());
+        trial.hold_offset(d, 0, -90).unwrap();
+        assert_eq!(read_table(d).unwrap().offset_mv, Some(-90));
         let refs = trial.set(d, Q2, [0, 1, 0, 0, 0], None).unwrap();
         assert_eq!(decode(&fs::read(d.join("pp_table")).unwrap()), Some(refs));
-        assert_eq!(read_table(d).unwrap().offset_mv, Some(-20));
+        assert_eq!(read_table(d).unwrap().offset_mv, Some(-90));
         // The offset drops to its captured value for the upload and returns after it.
         assert_eq!(
             fs::read_to_string(d.join("offset_log")).unwrap(),
-            "-20\n0\n-20\n"
+            "-90\n0\n-90\n"
         );
         trial.restore(d, false).unwrap();
         assert_eq!(fs::read(d.join("pp_table")).unwrap(), original);

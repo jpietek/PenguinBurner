@@ -69,8 +69,7 @@ def calibrate_references(
 
     ``global_offset_mv`` holds a verified global undervolt under five-point trials, as the
     second stage of a chained Auto UV run. The daemon restores the original offset on release.
-    The chained stage passes ``per_reference=False`` to move the references together and fit the
-    Auto UV time budget; the standalone five-zone experiment keeps the isolated probes.
+    Both entry points probe each covered reference individually at its measured baseline.
     """
     pci = card["pci_bus_id"]
     six = profile == "six-zone"

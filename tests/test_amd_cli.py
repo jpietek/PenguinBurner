@@ -415,13 +415,20 @@ def test_signed_socket_arguments_reject_mixed_dialects_and_partial_cas(radeon, k
 @pytest.fixture
 def rx6600xt(radeon, monkeypatch):
     radeon.card.update(
+        device_id="0x73ff", device_revision="0xc1", min_offset_mv=-110,
         calibration_references_mv=[750, 850, 950, 1050, 1200], can_test_references=True
     )
     calls = []
 
+    def measure(pci, seconds, *, log):
+        radeon.workload("measured Q2RTX", pci, seconds, log=log)
+        mv = radeon.card["offset_mv"]
+        return {"avg_fps": 60, "avg_clock_mhz": 2500, "avg_power_w": 140 + mv / 10, "avg_voltage_mv": 1100 + mv}
+
+    monkeypatch.setattr(amd, "_measure_voltage", measure)
+
     def calibrate(card, diag, *, lact_active, global_offset_mv=None, per_reference=True, **_kwargs):
-        # The chained plan and stage both move the references together.
-        assert not per_reference
+        assert per_reference
         # Stage 2 starts only after the global lease restored the card.
         assert not radeon.lease_active and card["offset_mv"] == START["offset_mv"]
         calls.append((diag is None, global_offset_mv))
@@ -438,21 +445,35 @@ def test_rx6600xt_fine_tunes_calibration_on_the_verified_global_offset(rx6600xt,
     radeon, calls = rx6600xt
     assert run("--amd-auto-uv", PCI) == 0
     result = json.loads(capsys.readouterr().out)
-    assert result["verified_offset_mv"] == -10
-    assert result["calibration"] == {"held_global_offset_mv": -10}
-    assert calls == [(False, -10)]
+    assert result["verified_offset_mv"] == -110
+    assert result["calibration"] == {"held_global_offset_mv": -110}
+    assert result["tested_offsets_mv"] == list(range(-5, -111, -5))
+    assert result["voltage_search_stop"] == "scan floor reached"
+    assert result["stock_q2rtx"]["avg_power_w"] == 140
+    assert result["verified_voltage_q2rtx"]["avg_power_w"] == 129
+    timings = [(5, 10)] * 6 + [(10, 20)] * 6 + [(15, 30)] * 10
+    expected = [
+        (load, seconds, -5 * index)
+        for index, (compute, render) in enumerate(timings, start=1)
+        for load, seconds in (("OpenCL", compute), ("Q2RTX", render))
+    ]
+    assert [row[:3] for row in radeon.workloads] == [
+        ("OpenCL", 0, -5), ("Q2RTX", 1, -5), ("measured Q2RTX", 120, 0),
+        *expected, ("OpenCL", 120, -110), ("measured Q2RTX", 120, -110)
+    ]
+    assert calls == [(False, -110)]
     radeon.assert_released()
 
 
 def test_skip_flag_or_failed_stage_keeps_the_global_result(rx6600xt, capsys):
     radeon, calls = rx6600xt
     assert run("--amd-auto-uv", PCI, "--amd-skip-calibration") == 0
-    assert json.loads(capsys.readouterr().out)["calibration"] is None
+    assert "--amd-skip-calibration" in json.loads(capsys.readouterr().out)["calibration"]["skipped"]
     assert calls == []
     radeon.calibration_error = "OpenCL failed at reference 2"
     assert run("--amd-auto-uv", PCI) == 0
     result = json.loads(capsys.readouterr().out)
-    assert result["verified_offset_mv"] == -10
+    assert result["verified_offset_mv"] == -110
     assert result["calibration"] == {"error": "OpenCL failed at reference 2"}
     with pytest.raises(SystemExit):
         run("--amd-status", "--amd-skip-calibration")
@@ -464,7 +485,7 @@ def test_plan_previews_the_calibration_stage_without_writes(rx6600xt, capsys):
     assert "Stage 2: hold the verified global offset" in capsys.readouterr().out
     assert calls == [(True, None)]
     assert run("--amd-plan", PCI, "--amd-skip-calibration") == 0
-    assert "Stage 2" not in capsys.readouterr().out
+    assert "--amd-skip-calibration" in capsys.readouterr().out
     assert {q["method"] for q in radeon.requests} == {"amd_status"}
 
 
@@ -528,7 +549,7 @@ def test_cancelled_stage2_still_prints_the_verified_global_result(rx6600xt, monk
     monkeypatch.setattr(amd, "calibrate_references", cancel)
     assert run("--amd-auto-uv", PCI) == 130
     result = json.loads(capsys.readouterr().out)
-    assert result["verified_offset_mv"] == -10
+    assert result["verified_offset_mv"] == -110
     assert result["calibration"] == {"error": "Five-point calibration was cancelled."}
     radeon.assert_released()
 
