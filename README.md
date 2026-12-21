@@ -100,7 +100,7 @@ Every tier exposes voltage, clock, memory offset, and power limit in the same
 order. **The defaults suit most GPUs; change them only if you understand GPU
 tuning.** Fixed-power laptop GPUs use their stock limit automatically.
 
-![Auto-UV setup: GPU, preset, and Auto-OC targets](docs/assets/auto-uv-setup.png)
+<img src="docs/assets/auto-uv-setup.png" width="800" alt="Full Auto UV scan with the Performance targets selected on an RTX 5080">
 
 [Read the guide](docs/features/auto-uv.md)
 
@@ -226,7 +226,7 @@ requirements](docs/features/overlay.md#dlss-5-neural-rendering-gpu-time).
 Bring your Windows [MSI Afterburner](https://www.msi.com/Landing/afterburner/graphics-cards)
 profile over and import its V/F curve.
 
-![MSI Afterburner import](docs/assets/afterburner-import.png)
+![MSI Afterburner import with three example profiles and a preview of the selected curve](docs/assets/afterburner-import.png)
 
 Point PenguinBurner at the real MSI Afterburner directory (no Afterburner
 binaries or profiles are bundled in this repo). Default Windows path:
@@ -242,7 +242,7 @@ NVIDIA profile as a version 7 `config.yaml`. Back up any existing file in the
 destination folder before exporting. See [profile management](docs/features/profile-management.md#lact-export)
 for fan settings and how to use the file with LACT.
 
-![Export LACT dialog with the Performance profile and destination folder selected](docs/assets/export-lact.png)
+<img src="docs/assets/export-lact.png" width="619" alt="Export LACT dialog with the Performance profile and destination folder selected">
 
 ## Run At Your Own Risk
 

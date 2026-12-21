@@ -14,6 +14,9 @@ os.environ.setdefault("QT_SCALE_FACTOR", "2")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from PySide6.QtTest import QTest  # noqa: E402
+
+from scripts.capture_plot import scale_plot_pens  # noqa: E402
 from ui.components.fan_curve_editor import open_fan_curve_editor_dialog  # noqa: E402
 from ui.components.vf_curve_editor import open_vf_curve_editor_dialog  # noqa: E402
 from ui.design.style import install_theme  # noqa: E402
@@ -32,12 +35,10 @@ from ui.qt import import_qt  # noqa: E402
 from ui.shell_window import PROFILES_TAB, ShellWindow  # noqa: E402
 
 
-def capture_profiles(app, path, fan):
+def capture_profiles(app, path, fan, stock, verified):
     gpu = GpuTarget(0, "GPU-example", "NVIDIA GeForce RTX 5080", factory_power_w=360)
     source = Mock(spec=RuntimeProfilesSource)
     source.gpus.return_value = [gpu]
-    demo = [json.loads(line) for line in (path.parent / "auto-uv-demo.jsonl").read_text().splitlines()]
-    verified = [row for row in demo if row.get("stage") == "final-verify"]
     source.profiles.return_value = [
         {
             "profile_id": tier, "profile_tier": tier, "final_verified": True,
@@ -62,7 +63,7 @@ def capture_profiles(app, path, fan):
     source.curve_plan.return_value = [
         {"index": i, "voltage_mv": v, "base_mhz": base, "target_mhz": target}
         for i, (v, base, target) in enumerate(
-            zip(demo[0]["mv"], demo[0]["mhz"], verified[-1]["mhz"], strict=True)
+            zip(stock["mv"], stock["mhz"], verified[-1]["mhz"], strict=True)
         )
     ]
     source.fan_curve.return_value = fan
@@ -85,6 +86,11 @@ def main() -> None:
     QtCore, QtGui, QtWidgets, pg = import_qt()
     app = QtWidgets.QApplication([])
     install_theme(app, AppearanceSettings(theme="dark", accent="penguinburner"))
+    paths = QtCore.QStandardPaths
+    QtGui.QIcon.setThemeSearchPaths(
+        paths.locateAll(paths.GenericDataLocation, "icons", paths.LocateDirectory)
+    )
+    QtGui.QIcon.setThemeName("breeze-dark")
     output = ROOT / "docs/assets"
     output.mkdir(parents=True, exist_ok=True)
     names = {
@@ -96,12 +102,22 @@ def main() -> None:
 
     def capture(dialog):
         if dialog.windowTitle() == "Import Afterburner":
-            dialog.resize(1600, 600)
-            dialog.findChild(QtWidgets.QSplitter).setSizes([850, 730])
+            dialog.resize(1080, 340)
+            table = dialog.findChild(QtWidgets.QTableWidget)
+            table.horizontalHeader().setStretchLastSection(False)
+            for column, width in enumerate((220, 154, 148, 120)):
+                table.setColumnWidth(column, width)
+            table.horizontalHeader().setStretchLastSection(True)
+            dialog.findChild(QtWidgets.QSplitter).setSizes([650, 400])
+            dialog.setFocus()
         dialog.show()
         shortcuts = dialog.findChild(QtWidgets.QToolButton, "curveEditorShortcutToggle")
         if shortcuts:
             shortcuts.click()
+            app.processEvents()
+            # Move the draft away from the original so both curves are visible.
+            for _ in range(5):
+                QTest.keyClick(dialog, QtCore.Qt.Key.Key_Down)
         app.processEvents()
         path = output / names[dialog.windowTitle()]
         if not dialog.grab().save(str(path)):
@@ -122,14 +138,20 @@ def main() -> None:
     fan: list[tuple[float, float]] = [
         (35, 0), (45, 25), (55, 35), (65, 50), (75, 70), (85, 100)
     ]
-    entries = [{
-        "device_profile_name": "NVIDIA GeForce RTX 5080.cfg",
-        "section": "Profile1", "target": "950 mV / 3000 MHz",
-        "status": "Ready to import", "importable": True,
-        "target_voltage_mv": 950, "target_clock_mhz": 3000,
-        "curve_points": [(p["voltage_mv"], p["target_mhz"]) for p in plan],
-    }]
-    with patch.object(QtWidgets.QDialog, "exec", capture):
+    stock, *events = map(json.loads, (output / "auto-uv-demo.jsonl").read_text().splitlines())
+    verified = [row for row in events if row.get("stage") == "final-verify"]
+    entries = [
+        {
+            "device_profile_name": "NVIDIA GeForce RTX 5080.cfg",
+            "section": f"Profile{i}",
+            "target": f"{row['voltage_mv']} mV / {row['clock_mhz']} MHz",
+            "status": "Ready to import", "importable": True,
+            "target_voltage_mv": row["voltage_mv"], "target_clock_mhz": row["clock_mhz"],
+            "curve_points": list(zip(stock["mv"], row["mhz"], strict=True)),
+        }
+        for i, row in enumerate(reversed(verified), 1)
+    ]
+    with scale_plot_pens(app), patch.object(QtWidgets.QDialog, "exec", capture):
         open_vf_curve_editor_dialog(
             QtCore=QtCore, QtGui=QtGui, QtWidgets=QtWidgets, pg=pg, parent=None,
             plan=plan, base_points=base, anchor=(950, 3000),
@@ -143,7 +165,7 @@ def main() -> None:
         )
         with (
             patch.object(afterburner_import, "configured_afterburner_root",
-                         return_value="/path/to/MSI Afterburner"),
+                         return_value="/mnt/windows/Program Files (x86)/MSI Afterburner"),
             patch.object(afterburner_import, "afterburner_profile_entries",
                          return_value=entries),
         ):
@@ -151,13 +173,8 @@ def main() -> None:
                 QtCore=QtCore, QtGui=QtGui, QtWidgets=QtWidgets, pg=pg, parent=None,
             )
     QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
-    paths = QtCore.QStandardPaths
-    QtGui.QIcon.setThemeSearchPaths(
-        paths.locateAll(paths.GenericDataLocation, "icons", paths.LocateDirectory)
-    )
-    QtGui.QIcon.setThemeName("breeze")
     with patch.object(QtWidgets.QDialog, "exec", capture):
-        capture_profiles(app, output / "profiles-management.png", fan)
+        capture_profiles(app, output / "profiles-management.png", fan, stock, verified)
 
 
 if __name__ == "__main__":

@@ -70,7 +70,7 @@ NVIDIA profile and a writable folder. You can also right-click a row in
 **Profiles** and choose **Export LACT** to preselect that profile. Enable
 **Silent fan curve** first to include the saved fan settings.
 
-![Export LACT with a verified 925 mV Performance curve and an example folder](../assets/export-lact.png)
+<img src="../assets/export-lact.png" width="619" alt="Export LACT with a verified 925 mV Performance curve and an example folder">
 
 The file contains the selected curve. Adaptive switching between tiers
 stays in PenguinBurner.
