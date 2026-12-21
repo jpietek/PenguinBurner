@@ -34,21 +34,10 @@ def config(tmp_path, monkeypatch):
 
 @pytest.fixture
 def window(
-    isolated_theme, config, offline_profiles, offline_auto_uv, monkeypatch, tmp_path,
+    isolated_theme, config, offline_profiles, offline_auto_uv, offline_library,
     dispose_window, request,
 ):
     qapp = isolated_theme
-    # Game Library reads no host launcher, daemon or GPU here.
-    from functools import partial
-
-    from ui.features.library import library_tab
-
-    monkeypatch.setenv("PENGUIN_BURNER_DAEMON_SOCKET", str(tmp_path / "no-daemon.sock"))
-    monkeypatch.setattr(
-        library_tab,
-        "GameLibraryTab",
-        partial(library_tab.GameLibraryTab, sources=(), gpu_choices=tuple),
-    )
     design.install_theme(qapp, getattr(request, "param", AppearanceSettings()))
     win = shell.ShellWindow()
     shell.CURRENT["window"] = win

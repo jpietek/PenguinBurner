@@ -70,14 +70,14 @@ def replay_events():
 
 def encode_tour(directory, frames):
     # Reuse the full-window PNGs so the tour and the guides stay in sync.
-    for view in ("profiles-management", "perf-efficiency", "overlay"):
+    for view in ("profiles-management", "game-library-steam", "perf-efficiency", "overlay"):
         screenshot = QtGui.QImage(str(ASSETS / f"{view}.png"))
         if screenshot.isNull() or not screenshot.scaled(
             1320, 932, QtCore.Qt.AspectRatioMode.KeepAspectRatio,
             QtCore.Qt.TransformationMode.SmoothTransformation,
         ).save(str(directory / f"{view}.png")):
             raise RuntimeError(f"Missing capture for {view}")
-        frames.append((view, 2.8))
+        frames.append((view, 3.6))
     timeline = directory / "frames.txt"
     timeline.write_text("".join(
         f"file {name}.png\nduration {delay}\n" for name, delay in frames

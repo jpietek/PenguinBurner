@@ -6,8 +6,8 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_SCALE_FACTOR", "1")
@@ -16,45 +16,31 @@ sys.path.insert(0, str(ROOT))
 
 from PySide6 import QtCore, QtWidgets  # noqa: E402
 
-from integrations.launchers.library import SORT_RECENT  # noqa: E402
+from scripts.capture_game import capture_window, select_game  # noqa: E402
 from ui.components.game_library_panel import game_key, library_status_text  # noqa: E402
 from ui.design.style import install_theme  # noqa: E402
 from ui.design.tokens import AppearanceSettings  # noqa: E402
-from ui.shell_window import LIBRARY_TAB, ShellWindow  # noqa: E402
 
 
-def main() -> None:
+def main(temporary: str) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--select", default="", help="Select a game by name.")
+    parser.add_argument("--height", type=int, default=840, help="Logical height in pixels.")
     parser.add_argument(
         "--view", choices=("library", "recorded", "peek", "profile", "frames"), default="library"
     )
     parser.add_argument("--output", type=Path, default=ROOT / "docs/assets/game-library.png")
     args = parser.parse_args()
+    if args.height <= 0:
+        parser.error("Height must be positive.")
     app = QtWidgets.QApplication([])
     install_theme(app, AppearanceSettings(theme="dark", accent="penguinburner"))
-    window = ShellWindow()
-    window.resize(1320, 840)
-    window.tabs.setCurrentIndex(LIBRARY_TAB)
-    window.show()
+    window = capture_window(temporary)
+    window.resize(1320, args.height)
+    selected = select_game(app, window, args.select)
     tab = window.library_tab
     panel = tab.library.panel
-    panel.ensure_scanned()
-    deadline = time.monotonic() + 30
-    while panel._scan_active and time.monotonic() < deadline:
-        app.processEvents()
-        time.sleep(0.01)
-    if panel._scan_active or not panel._games:
-        raise SystemExit("The installed game library did not finish loading.")
-    panel.sort_combo.setCurrentIndex(panel.sort_combo.findData(SORT_RECENT))
-    matches = [game for game in panel._games if args.select.casefold() in game.name.casefold()]
-    if args.select and not matches:
-        raise SystemExit(f"Game not found: {args.select}")
-    selected = matches[0] if args.select else next(
-        (game for game in panel._games if game.launcher == "lutris"), panel._games[0]
-    )
     key = game_key(selected)
-    tab.library.select_game(key)
     capture = window
     if args.view != "library":
         recording = tab.perf_source.record(key)
@@ -91,4 +77,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with TemporaryDirectory(prefix="penguinburner-library-render-") as directory:
+        main(directory)

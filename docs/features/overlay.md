@@ -6,8 +6,11 @@ The overlay shows live FPS, latency, GPU telemetry and the active profile
 while you play. To revisit a session later, use
 [Game Library → Perf Profile](game-perf-profile.md).
 
-<!-- Regenerate with: python scripts/render-overlay-settings.py -->
-![In-Game Overlay with the illustrative HUD preview and selected metrics](../assets/overlay.png)
+Select a Steam game in [Game Library](game-library.md), then open
+**In-Game Overlay** to preview the HUD over its artwork. The preview uses sample
+readings and falls back to a plain background if Steam has no cached artwork.
+
+![In-Game Overlay showing the HUD over Dinkum’s Steam artwork](../assets/overlay.png)
 
 ## Enabling the overlay
 

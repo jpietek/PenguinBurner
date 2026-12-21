@@ -27,6 +27,7 @@ from overlay.metrics import (  # noqa: E402
     OVERLAY_ITEM_SECTIONS,
 )
 from overlay.state import OVERLAY_STATE_ENV  # noqa: E402
+from scripts.capture_game import capture_window, select_game  # noqa: E402
 from ui.design.style import install_theme  # noqa: E402
 from ui.design.tokens import AppearanceSettings  # noqa: E402
 from ui.features.overlay import overlay_page  # noqa: E402
@@ -35,6 +36,7 @@ from ui.shell_window import OVERLAY_PAGE, ShellWindow  # noqa: E402
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--select", help="Preview the HUD over this Steam game's cached artwork.")
     parser.add_argument("--output", type=Path, default=ROOT / "docs/assets/overlay.png")
     parser.add_argument("--width", type=int, default=1745, help="Logical width in pixels.")
     parser.add_argument("--height", type=int, default=1232, help="Logical height in pixels.")
@@ -66,8 +68,12 @@ def main() -> None:
         os.environ[OVERLAY_STATE_ENV] = str(Path(temporary) / "overlay-state.txt")
         panel = overlay_page.OverlayPanel(config_path=config_path)
         with patch.object(overlay_page, "OverlayPanel", return_value=panel):
-            window = ShellWindow()
+            window = capture_window(temporary) if args.select else ShellWindow()
         window.resize(args.width, args.height)
+        if args.select:
+            game = select_game(app, window, args.select)
+            if panel.game_name != game.name or panel.preview.artwork.isNull():
+                raise SystemExit(f"No Steam preview artwork for {game.name}.")
         window.tabs.setCurrentIndex(OVERLAY_PAGE)
         if args.edit_section != "none":
             panel.section_edit_buttons[args.edit_section].click()

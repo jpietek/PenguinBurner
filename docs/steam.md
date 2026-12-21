@@ -24,7 +24,7 @@ libraries.
 5. To see the latest session after you quit, leave **Capture telemetry** on.
    Open [Perf Profile](features/game-perf-profile.md) beside **Play**.
 
-![Dinkum in the Steam library with the Recorded filter active](assets/game-library-recorded.png)
+![Game Library with Dinkum selected, its per-game settings and the Perf Profile button beside Play](assets/game-library-steam.png)
 
 Scanning does not change launch options. Enabling a game adds the wrapper to
 that game's options and preserves the existing command. Settings are stored

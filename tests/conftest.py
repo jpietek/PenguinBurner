@@ -206,6 +206,21 @@ def isolated_theme(qapp):
 
 
 @pytest.fixture
+def offline_library(monkeypatch, tmp_path):
+    """Keep window tests from scanning host launchers after their fixtures exit."""
+    from functools import partial
+
+    from ui.features.library import library_tab
+
+    monkeypatch.setenv("PENGUIN_BURNER_DAEMON_SOCKET", str(tmp_path / "no-daemon.sock"))
+    monkeypatch.setattr(
+        library_tab,
+        "GameLibraryTab",
+        partial(library_tab.GameLibraryTab, sources=(), gpu_choices=tuple),
+    )
+
+
+@pytest.fixture
 def offline_profiles(monkeypatch):
     """The new window's Profiles source without a daemon or GPUs: no saved
     profiles, nothing running or saved for boot, and no status poll."""

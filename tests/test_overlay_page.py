@@ -50,7 +50,9 @@ def caption(panel):
     return panel.widget.findChild(W.QLabel, "overlayPreviewCaption").text()
 
 
-def test_shell_window_hosts_the_page_on_the_overlay_tab(qtbot, telemetry):
+def test_shell_window_hosts_the_page_on_the_overlay_tab(
+    qtbot, telemetry, offline_library, offline_profiles, offline_auto_uv,
+):
     window = shell.ShellWindow()
     qtbot.addWidget(window)
     page = window.pages[shell.OVERLAY_PAGE]
