@@ -8,9 +8,10 @@ import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("QT_SCALE_FACTOR", "2.5")
+os.environ.setdefault("QT_SCALE_FACTOR", "2")
 os.environ.setdefault("QT_SCALE_FACTOR_ROUNDING_POLICY", "PassThrough")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -28,16 +29,17 @@ from overlay.metrics import (  # noqa: E402
 from overlay.state import OVERLAY_STATE_ENV  # noqa: E402
 from ui.design.style import install_theme  # noqa: E402
 from ui.design.tokens import AppearanceSettings  # noqa: E402
-from ui.features.overlay.overlay_page import OverlayPage, OverlayPanel  # noqa: E402
+from ui.features.overlay import overlay_page  # noqa: E402
+from ui.shell_window import OVERLAY_PAGE, ShellWindow  # noqa: E402
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / "docs/assets/overlay.png")
-    parser.add_argument("--width", type=int, default=1430, help="Logical width in pixels.")
-    parser.add_argument("--height", type=int, default=784, help="Logical height in pixels.")
+    parser.add_argument("--width", type=int, default=1745, help="Logical width in pixels.")
+    parser.add_argument("--height", type=int, default=1232, help="Logical height in pixels.")
     parser.add_argument(
-        "--edit-section", default="GPU",
+        "--edit-section", default="none",
         choices=["none", *(title for title, _items in OVERLAY_ITEM_SECTIONS)],
         help="Show a section's inline choices, or none for summaries only.",
     )
@@ -47,12 +49,13 @@ def main() -> None:
 
     selected = {
         "base_fps", "fg_fps", "latency_ms", "nr_gpu_ms", "fps_1pct_low",
-        "power_w", "hotspot_temperature_c", "gpu_util_pct", "uv_offset_mv", "profile",
+        "power_w", "temperature_c", "hotspot_temperature_c", "gpu_util_pct", "uv_offset_mv",
+        "profile", "cpu_util_pct", "cpu_temp_c", "gpu_name", "resolution",
     }
     config = OverlayConfig(
         enabled=True,
         enabled_item_ids=tuple(item for item in OVERLAY_ITEM_IDS if item in selected),
-        scale=0.75, font="sans", opacity=0.85,
+        scale=1.0, font="sans", opacity=0.85,
     )
     app = QtWidgets.QApplication([])
     install_theme(app, AppearanceSettings(theme="dark", accent="penguinburner"))
@@ -61,19 +64,21 @@ def main() -> None:
         config_path = Path(temporary) / "overlay.toml"
         save_overlay_config(config, config_path)
         os.environ[OVERLAY_STATE_ENV] = str(Path(temporary) / "overlay-state.txt")
-        panel = OverlayPanel(config_path=config_path)
-        page = OverlayPage(panel)
-        page.resize(args.width, args.height)
+        panel = overlay_page.OverlayPanel(config_path=config_path)
+        with patch.object(overlay_page, "OverlayPanel", return_value=panel):
+            window = ShellWindow()
+        window.resize(args.width, args.height)
+        window.tabs.setCurrentIndex(OVERLAY_PAGE)
         if args.edit_section != "none":
             panel.section_edit_buttons[args.edit_section].click()
-        page.show()
+        window.show()
         app.processEvents()
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        capture = page.grab()
+        capture = window.grab()
         if not capture.save(str(args.output)):
             raise SystemExit(f"Could not save {args.output}")
         print(f"Captured {len(panel.item_checkboxes)} metrics at {capture.width()}×{capture.height()} to {args.output}")
-        page.close()
+        window.hide()
 
 
 if __name__ == "__main__":

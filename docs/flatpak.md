@@ -34,9 +34,9 @@ flatpak install --user -y penguinburner io.github.jpietek.PenguinBurner
 flatpak run io.github.jpietek.PenguinBurner
 ```
 
-The app itself reads `/run/penguin-burner` and `/var/lib/penguin-burner`
-read-only, where the root daemon keeps
-[Game Perf Profile](features/game-perf-profile.md) telemetry.
+Use **Game Library → Perf Profile** to review [saved game telemetry](features/game-perf-profile.md).
+The Flatpak reads the daemon's live and archived recordings through read-only
+access to `/run/penguin-burner` and `/var/lib/penguin-burner`.
 
 Or as a single pasteable command:
 

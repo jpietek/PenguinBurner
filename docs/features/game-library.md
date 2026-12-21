@@ -10,8 +10,9 @@ its usual launcher.
 
 1. Open **Game Library** and let it discover installed games.
 2. Select a game and enable **Wrap this game**.
-3. Choose **Adaptive**, **Efficiency**, **Balanced**, **Performance**, or **Stock**.
-4. Use **Play** to start the game; **Stop** appears while it runs.
+3. Under **Saved Auto-UV mode**, choose **Adaptive**, **Efficiency**,
+   **Balanced**, **Performance** or **Stock**.
+4. Choose **Play**. The button changes to **Stop** once the session starts.
 
 Steam may require a one-time library scan or restart before edits are available.
 See [Steam setup](../steam.md), [Lutris setup](lutris.md),
@@ -24,9 +25,10 @@ Discovery reads the library; wrapping a game changes its launch command.
 | --- | --- |
 | Wrap this game | Add the PenguinBurner wrapper; disabling it restores the original launch command. |
 | Graphics card | Choose the NVIDIA GPU to tune; shown only on multi-GPU systems. |
-| Auto-UV mode | Switch tiers with Adaptive, pin one tier, or use stock settings. |
+| Saved Auto-UV mode | Switch tiers with Adaptive, pin one tier, or use stock settings. |
 | Per-game target | Override the system-wide Adaptive FPS target; off follows that target. |
 | Overlay | Show the in-game HUD. Adaptive keeps required timing markers active when the HUD is hidden. |
+| Capture telemetry | Record the game for [Perf Profile](game-perf-profile.md). Changes take effect on the next launch. |
 | Command | View or edit the launch command, Lutris prefix, Heroic wrapper row, or Faugus launch arguments. |
 | Compatibility tool | Choose the Wine/Proton version for a Windows game in Steam, Heroic, Lutris, or Faugus. Changes take effect on the next launch. |
 
@@ -62,10 +64,9 @@ first and games without recorded play activity last. You can also sort by
 launcher, name, most played, or recently installed. **Rescan** refreshes
 discovery without clearing settings. Scans and bulk writes run in the background.
 
-For a wrapped game using **Adaptive** or a fixed tier, leave **Capture telemetry**
-on under **In game**. Open [**Perf Profile**](game-perf-profile.md) beside
-**Play** to review FPS, 1% lows, frametimes and hardware readings from the
-current or most recent recorded session.
+Use **Search games…** to find a title. **Filters** narrows the list by
+**Launcher**, **Wrapper** and **Recording**. **Clear filters** resets the search
+and all three menus.
 
 The **All games** menu enables or disables wrapping, or shows or hides overlays
 for enabled games across all four integrations, including native and Flatpak
@@ -76,6 +77,15 @@ Each action shows the affected count before confirmation. Overlay changes reach
 already wrapped sessions live through the same handler.
 The overlay layer must already be loaded; unconfirmed sessions require a relaunch.
 The visibility override is shared by concurrently running overlays.
+
+## Find a saved session
+
+For a wrapped game using **Adaptive** or a fixed tier, leave **Capture telemetry**
+on under **In game**. After you play, set **Filters → Recording** to **Recorded**
+and select the game. Hover over **Perf Profile** beside **Play** for a summary
+or click it to [inspect the frametime graph](game-perf-profile.md).
+
+![Recording filter showing four games with saved sessions and the Perf Profile button next to Play](../assets/game-library-recorded.png)
 
 ## Games that start another launcher
 
@@ -111,17 +121,16 @@ to the current session snapshot. Launchers without complete notifications also r
 periodic recovery scans; a missed scan never proves that a game failed or that
 PenguinBurner was absent.
 
-The game has one button: **Play**, **Starting…** while the launch is pending,
-and **Stop** once the game session is confirmed. **Starting…** stays until the
+The launch button changes from **Play** to **Starting…** while the launch is
+pending, then to **Stop** once the game session is confirmed. **Starting…** stays until the
 outcome holds for a few seconds, so a launcher client handing the launch
 between processes does not flip the button. If nothing confirms the launch for
 two minutes, or its status becomes unknown, the button returns to **Play** and
 asks before attempting a possible second instance. A game running outside the
-wrapper shows **Running**, greyed out: it is observed, but Stop cannot reach
-it. Missing
-wrapper or GPU-profile evidence is a neutral status shown in the button's
-tooltip, not a failure warning. Wrapper registration confirms the launch
-wrapper, not that the HUD has rendered.
+wrapper shows **Running** with the button disabled because PenguinBurner
+cannot stop it. The button's tooltip reports any missing wrapper or
+GPU-profile information. Wrapper registration confirms that the wrapper
+started. Check the game window to confirm the HUD is visible.
 
 If launch preparation fails before a request is sent, **Play** becomes available
 again and other games remain launchable. A refused retry does not clear an earlier

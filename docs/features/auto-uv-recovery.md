@@ -67,9 +67,9 @@ default Performance targets allow the six-bin headroom above Balanced.
 An abrupt power loss or forced kill can leave the same marker. The record
 means the probe ended abruptly; it does not prove GPU instability.
 
-Click **Start Auto Undervolt** again with the same GPU and scan settings to
-resume an unfinished scan. Opening the app never starts or resumes GPU work.
-The Auto-UV tab restores its Runs table, baseline, measured results, candidate
+Click **Setup Auto Undervolt**, choose the same GPU and scan settings,
+then start the scan to resume. Opening the app never starts or resumes GPU work.
+The **Auto UV** tab restores its **Undervolting runs** table, baseline, measured results, candidate
 curves, tier progress and completed tier curves. The plot returns to the last
 passing candidate; failed and incomplete probes are omitted. The header
 shows **Resuming**, and the restored measurements are historical, not new live

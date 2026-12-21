@@ -14,10 +14,11 @@ quiet fan curve practical. PenguinBurner can generate one for you.
 - It is **not applied by default**. Opt in at runtime:
 
   ```bash
-  ./penguin_burner.sh --daemonize --silent-fan-curve
+  pburn-cli --daemonize --silent-fan-curve
   ```
 
-  Or toggle **Silent fan curve** in the Profiles tab.
+  Or select the row in [Profiles](profile-management.md#apply-a-profile),
+  enable **Silent fan curve** and click **Apply** or **Re-apply**.
 
 ## Safety guard
 

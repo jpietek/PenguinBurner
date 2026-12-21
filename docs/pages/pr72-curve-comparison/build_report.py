@@ -1,6 +1,7 @@
 """Regenerate the offline PR 72 curve report from the two original attachments."""
 
 import argparse
+import base64
 import csv
 import hashlib
 import itertools
@@ -144,6 +145,8 @@ def main() -> None:
                 writer.writerows([tier, side, *point] for point in profile["points"])
     payload = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
     template = (ROOT / "report-template.html").read_text()
+    screenshot = (ROOT.parents[1] / "assets/profiles-management.png").read_bytes()
+    template = template.replace("__PROFILES_PNG__", base64.b64encode(screenshot).decode("ascii"))
     assert template.count("/*__DATA__*/") == 1
     (ROOT / "index.html").write_text(template.replace("/*__DATA__*/", payload))
     for tier in TIERS:

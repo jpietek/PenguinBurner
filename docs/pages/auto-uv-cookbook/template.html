@@ -14,6 +14,15 @@ html{scroll-behavior:smooth}.flow-detail{margin:18px 0;border:1px solid #314a5b;
 </style>
 <main>
 <header><div class="eyebrow">PenguinBurner / contributor field guide</div><h1>Auto-UV, from scan to save.</h1><p class="lead">A short cookbook for the updated algorithm, the edge cases fixed in PR #72, and recorded three-tier verification on an RTX 5080.</p><div class="pills"><a class="pill" href="https://github.com/jpietek/PenguinBurner/pull/72">PR #72</a><span class="pill ok" id="status">Loading recorded results…</span><span class="pill">6 September 2026</span></div></header>
+<details class="panel" id="auto-uv-window" style="margin-top:24px">
+  <summary>See Auto UV in PenguinBurner 0.9.0</summary>
+  <p>In this separate RTX 5080 replay, Performance is in final verification at 925 mV.
+    The orange curve is solid. Efficiency and Balanced remain visible in green and blue.
+    The measurements below the screenshot come from the September runs.</p>
+  <img src="data:image/png;base64,__AUTO_UV_PNG__" alt="Auto UV in final verification with all three tiers and the runs table" style="display:block;width:100%;height:auto">
+  <p><a href="https://github.com/jpietek/PenguinBurner/blob/main/docs/features/auto-uv.md">Run a scan</a> ·
+    <a href="https://github.com/jpietek/PenguinBurner/blob/main/docs/features/game-perf-profile.md">Review game telemetry</a></p>
+</details>
 <section id="recovery-results">
 <h2>RTX 5080 · recovery verification</h2>
 <p class="muted" id="recovery-summary">Verification of the recovery changes is pending. The measurements below remain the earlier recorded smoothing run.</p>

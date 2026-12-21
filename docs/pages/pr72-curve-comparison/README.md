@@ -16,6 +16,10 @@ the latest ZIP does not contain a scan log or embedded build identifier.
 
 ## Regenerate
 
+The 0.9.0 example embeds the [Profiles capture](../../assets/profiles-management.png)
+for offline viewing. [Regenerate the capture](../../assets/README.md) before
+rebuilding the report when the window changes.
+
 Requires Python 3 and both original public ZIPs; extraction is unnecessary:
 
 - [pb-pr72-curves.zip](https://github.com/user-attachments/files/31865984/pb-pr72-curves.zip)

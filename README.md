@@ -21,23 +21,25 @@ PenguinBurner is an open-source NVIDIA GPU tuning app for Linux with
 automatic undervolting, overclocking and adaptive per-game profiles for
 **Steam, Lutris, Heroic and Faugus** in one [Game Library](#game-library).
 
-![PenguinBurner 0.9.0 testing the Performance tier after Efficiency and Balanced](docs/assets/auto-uv-scan.png)
+![PenguinBurner 0.9.0 runs through Auto UV, saved profiles, a Dinkum Perf Profile and the In-Game Overlay](docs/assets/auto-uv-full-scan-demo.gif)
 
-*Auto UV replay on an example RTX 3080. [Earlier 0.8.4 walkthrough](docs/assets/auto-uv-full-scan-demo.gif)*
+*0.9.0 tour with an accelerated RTX 5080 scan replay and a saved game session.
+[Still image](docs/assets/auto-uv-scan.png) · [Release notes](docs/release-notes-0.9.0.md)*
 
-**One scan. Three verified GPU profiles.**
+**One scan. Three verified GPU profiles.** A separate RTX 5080 run shows
+the trade-off between power and clock speed.
 
-- **Efficiency** — deepest savings. RTX 5080: 850 mV · 2800 MHz target /
+- **Efficiency** — deepest savings. 850 mV · 2800 MHz target /
   2625 MHz loaded · 254 W.
-- **Balanced** — maintain more loaded clock. RTX 5080: 860 mV · 2775 MHz
+- **Balanced** — maintain more loaded clock. 860 mV · 2775 MHz
   target / 2745 MHz loaded · 272 W.
-- **Performance** — undervolt and overclock. RTX 5080: 925 mV · 2950 MHz
+- **Performance** — undervolt and overclock. 925 mV · 2950 MHz
   target / 2977 MHz loaded · 313 W.
 
-For scale: the same RTX 5080 at stock uses about **341 W** under the same load.
+At stock, the same RTX 5080 used about **341 W** under the same load.
 Balanced held roughly the same loaded clock at 272 W — about 69 W less.
 
-Verified RTX 5080 examples; every GPU differs. Loaded clocks can fall below
+Results vary by GPU. Loaded clocks can fall below
 the requested target under power or thermal limits.
 Pre-optimized targets are included for RTX 30, 40, and 50 series cards.
 
@@ -77,6 +79,8 @@ The GUI, CLI, and scans then use that service without further password prompts.
 5. For per-game tuning — including **Adaptive**, which switches tiers as your
    frame rate changes — use **Game Library** to configure Steam, Lutris,
    Heroic and Faugus games.
+6. Leave **Capture telemetry** on for a wrapped game. After playing, open
+   [**Perf Profile**](#per-game-telemetry-history) beside **Play** to review the session.
 
 ## Automatic Undervolting & Overclocking
 
@@ -120,7 +124,7 @@ discovery, launcher badges, and sorting by launcher, name, recently played or
 most played. Pick **Adaptive**, a fixed tier or **Stock** for each game;
 PenguinBurner applies it at launch and restores your standing profile when the wrapped session ends.
 
-![Game Library with a Faugus game's Adaptive settings, Proton selection and overlay controls](docs/assets/game-library-faugus.png)
+![Game Library with Adaptive, overlay and telemetry capture enabled for Diablo III in Faugus](docs/assets/game-library-faugus.png)
 
 Enable **Wrap this game**, then choose its GPU profile, Adaptive FPS target,
 and overlay settings. Existing launch options, Lutris command prefixes and
@@ -139,13 +143,25 @@ Thanks to [@Ernold11](https://github.com/Ernold11) for the shared Game Library,
 the Heroic integration and adaptive tuning improvements. **Which launcher
 should come next?** [Tell us in Discussions](https://github.com/jpietek/PenguinBurner/discussions).
 
+## Per-game telemetry history
+
+In **Game Library**, open **Filters** and set **Recording** to **Recorded**.
+Hover over **Perf Profile** for a quick summary or click it to see the last
+30 minutes of captured play, even after the game closes. Each game keeps its
+latest recording.
+
+![Dinkum on Efficiency with a 30-minute frametime history, FPS, 1% low, power and GPU readings](docs/assets/perf-efficiency.png)
+
+*This Dinkum session ran at a median 112 FPS with a 98 FPS 1% low and 128 W
+median board power. Red dots mark hitches. [See how to read the graph](docs/features/game-perf-profile.md).*
+
 ## PenguinBurner vs LACT (NVIDIA)
 
-[LACT](https://github.com/ilya-zlobintsev/LACT) is the broader, more established
-Linux GPU app, and it landed a working Nvidia VF curve setter before we did. It
-supports more brands and has deeper monitoring than we do. PenguinBurner is
-narrower on purpose: automatic undervolting & overclocking, an in-game overlay,
-and adaptive switching. NVIDIA-only comparison, to the best of our knowledge:
+[LACT](https://github.com/ilya-zlobintsev/LACT#features) charts GPU power,
+temperatures and clocks over time and exports sensor data to CSV. PenguinBurner
+focuses on automatic undervolting & overclocking, adaptive switching and
+per-game performance. Its saved timeline plots frametimes, with hardware
+readings summarized for the same recording.
 
 | Capability (NVIDIA) | PenguinBurner | LACT |
 | --- | :---: | :---: |
@@ -159,32 +175,21 @@ and adaptive switching. NVIDIA-only comparison, to the best of our knowledge:
 | Fan curve control | ✅ auto silent curve + editor | ✅ custom curves |
 | Power limit | ✅ Auto-UV + saved profiles | ✅ |
 | Steam, Lutris, Heroic & Faugus game libraries | ✅ shared library with background discovery | ❌ |
-| Per-game tuning profiles | ✅ per-game mode, adaptive FPS target, live launch | ❌ |
+| Per-game tuning profiles | ✅ mode and FPS target per game | ✅ process-based profile rules |
 | Runtime profile switching | ✅ by present-frame FPS pacing | ✅ by running process / gamemode |
 | MSI Afterburner import | ✅ | ❌ |
-| Historical telemetry charts | 🚧 planned (live overlay today) | ✅ charts + CSV export |
+| Telemetry history | ✅ [Perf Profile](docs/features/game-perf-profile.md) per game, up to 30 minutes | ✅ [GPU sensor charts and CSV export](https://github.com/ilya-zlobintsev/LACT#features) |
 | Detailed GPU info (VBIOS / VRAM / Vulkan / throttling) | ❌ tuning-focused | ✅ |
-| Other GPU brands (AMD / Intel) | ❌ NVIDIA-native, for now | ✅ AMD · Intel · NVIDIA |
+| Other GPU brands | NVIDIA in 0.9.0 · [separate AMD beta](https://github.com/jpietek/PenguinBurner/issues/88#issuecomment-7344209314) | ✅ AMD · Intel · NVIDIA |
 | systemd daemon · CLI / headless | ✅ · ✅ | ✅ · ✅ |
 
-✅ available · ❌ not available · 🚧 planned/in progress
-
-LACT monitors inside its own window (charts and CSV) and has no in-game overlay;
-on Linux that is usually a separate tool like MangoHud. PenguinBurner's overlay
-is built in.
-
-The two interoperate via LACT export, so you can tune with PenguinBurner and run
-the resulting curve under LACT if you prefer.
-
-### Roadmap (planned, not yet shipped)
-
-- **Historical data plotting** — power, clocks, and FPS over time.
+Use [Export LACT](#lact-export) to take a verified NVIDIA curve into LACT.
 
 ## Performance Overlay
 
 Show **base FPS**, **frame-generation FPS**, **frame latency estimates**, GPU clocks,
 power, temperatures, and the active tier while playing. Enable **Overlay** for
-a game in Game Library and select fields in the Overlay tab. Latency requires
+a game in Game Library and select fields in **In-Game Overlay**. Latency requires
 usable timing endpoints from the game. Estimates are marked with `~` and do not
 measure full mouse-to-screen delay.
 
@@ -195,15 +200,14 @@ Present calls and displayed frames where supported.
 Use desktop keyboard shortcuts while playing: **Alt+X** toggles visibility,
 **Alt+C** cycles presets, **Alt+G** cycles graphs, **Alt+O** cycles opacity,
 **Alt+[ / Alt+]** changes scale, and **Alt+< / Alt+>** changes position.
-Configure bindings through **Keyboard shortcuts…** in the Overlay tab; KDE and
-GNOME setup is supported.
+Configure KDE or GNOME bindings through **In-Game Overlay → Keyboard shortcuts…**.
 
 **DLSS 5 through OptiScaler works alongside the PenguinBurner overlay.** For an
 optional NR GPU-time readout, enable the overlay and its neural-rendering timing
 field before launching the game. See the [supported capture interfaces and
 requirements](docs/features/overlay.md#dlss-5-neural-rendering-gpu-time).
 
-![Performance overlay](docs/assets/overlay.png)
+![In-Game Overlay with the HUD preview, appearance controls and metric groups](docs/assets/overlay.png)
 
 [Overlay guide](docs/features/overlay.md) · [Latency and FPS details](docs/features/latency-fg.md)
 
@@ -233,8 +237,11 @@ C:\Program Files (x86)\MSI Afterburner
 ## LACT Export
 
 Choose **Export LACT** beside **Import Afterburner** to export one verified
-NVIDIA profile as `config.yaml`. See [profile management](docs/features/profile-management.md#lact-export)
+NVIDIA profile as a version 7 `config.yaml`. Back up any existing file in the
+destination folder before exporting. See [profile management](docs/features/profile-management.md#lact-export)
 for fan settings and how to use the file with LACT.
+
+![Export LACT dialog with the Performance profile and destination folder selected](docs/assets/export-lact.png)
 
 ## Run At Your Own Risk
 

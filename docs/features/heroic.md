@@ -9,7 +9,10 @@ If you launch directly from Heroic after editing settings in PenguinBurner,
 fully exit and reopen Heroic first. Overlay visibility also updates live in an
 already wrapped game.
 
-![Game Library with a Heroic game's settings](../assets/game-library-heroic.png)
+![The First Tree in Heroic with a 60 FPS per-game target and Capture telemetry enabled](../assets/game-library-heroic.png)
+
+Leave **Capture telemetry** on to review the last recording in
+[Perf Profile](game-perf-profile.md) after you quit.
 
 **Compatibility tool** selects an available Wine or Proton build for the next
 launch, for both native and Flatpak Heroic. **Heroic default** restores the global

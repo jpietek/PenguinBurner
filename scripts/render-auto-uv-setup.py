@@ -3,10 +3,13 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -27,43 +30,128 @@ from ui.features.tuning.gpu_selection import GpuChoice  # noqa: E402
 from ui.features.tuning.tuning import AutoUvNvmlInfo  # noqa: E402
 from ui.shell_window import ShellWindow  # noqa: E402
 
+ASSETS = ROOT / "docs/assets"
 
-def render_scan(app: QtWidgets.QApplication) -> None:
-    """Replay the RTX 3080 fixture through the third Performance probe."""
-    events = ROOT / "tests/fixtures/auto_uv_scan/issue109-launch3-resume-complete.jsonl"
-    gpu = GpuChoice(0, "NVIDIA GeForce RTX 3080", uuid="GPU-example")
-    output = ROOT / "docs/assets/auto-uv-scan.png"
+
+def replay_events():
+    """Expand the public voltage bins and probe summaries into scan events."""
+    stock, *events = map(json.loads, (ASSETS / "auto-uv-demo.jsonl").read_text().splitlines())
+
+    def curve(clocks):
+        return [
+            {"voltage_mv": v, "clock_mhz": f}
+            for v, f in zip(stock["mv"], clocks, strict=True)
+        ]
+
+    yield {"event": "base_curve", "points": curve(stock["mhz"])}
+    tier = {}
+    for row in events:
+        if row["event"] == "tier_started":
+            tier = row
+        elif row["event"] == "probe_result":
+            keys = ("stage", "label", "voltage_mv", "clock_mhz", "target_duration_s")
+            probe = {k: row[k] for k in keys}
+            if "mhz" in row:
+                points = curve(row.pop("mhz"))
+                if row["stage"] == "final-verify":
+                    yield dict(
+                        tier, event="tier_confirmed", points=points,
+                        voltage_mv=row["voltage_mv"], target_mhz=row["clock_mhz"],
+                    )
+                yield dict(probe, event="candidate_curve", points=points)
+            yield dict(probe, event="probe_start", elapsed_s=0)
+            for sample in row.pop("samples"):
+                yield dict(probe, event="load_telemetry", **sample)
+            row["measured_clock_mhz"] = row["avg_core_clock_mhz"]
+            row["measured_voltage_mv"] = row["avg_voltage_mv"]
+            row["efficiency_fps_per_w"] = row["fps"] / row["power_w"]
+        yield row
+
+
+def encode_tour(directory, frames):
+    # Reuse the full-window PNGs so the tour and the guides stay in sync.
+    for view in ("profiles-management", "perf-efficiency", "overlay"):
+        screenshot = QtGui.QImage(str(ASSETS / f"{view}.png"))
+        if screenshot.isNull() or not screenshot.scaled(
+            1320, 932, QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+            QtCore.Qt.TransformationMode.SmoothTransformation,
+        ).save(str(directory / f"{view}.png")):
+            raise RuntimeError(f"Missing capture for {view}")
+        frames.append((view, 2.8))
+    timeline = directory / "frames.txt"
+    timeline.write_text("".join(
+        f"file {name}.png\nduration {delay}\n" for name, delay in frames
+    ) + f"file {frames[-1][0]}.png\n")
+    output = ASSETS / "auto-uv-full-scan-demo.gif"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-y", "-f", "concat", "-i", str(timeline),
+        "-filter_complex", "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none:diff_mode=rectangle",
+        "-fps_mode", "vfr", "-loop", "0", str(output),
+    ], check=True)
+    print(output)
+
+
+def render_scan(app: QtWidgets.QApplication, gif: bool) -> None:
+    """Drive the production window without starting the scanner or applying its result."""
+    gpu = GpuChoice(0, "NVIDIA GeForce RTX 5080", uuid="GPU-example")
+    output = ASSETS / "auto-uv-scan.png"
     with (
+        TemporaryDirectory() as temporary,
         patch.object(auto_uv_page, "gpu_choices_with_fallback", return_value=([gpu], 0)),
         patch.object(profiles, "detected_gpu_choices", return_value=[gpu]),
         patch.object(profiles, "read_auto_uv_profile_summaries", return_value=[]),
         patch.object(profiles, "live_profile_status", return_value=({}, {})),
     ):
         window = ShellWindow(gpu_index=0)
-        window.resize(1280, 860)
+        window.resize(1320, 932)
         page = window.auto_uv_page
-        with patch.object(page.engine.scan_controller, "is_running", return_value=True):
+        frames = []
+        directory = Path(temporary)
+        with patch.object(page.engine.scan_controller, "is_running", return_value=True) as running:
             page.session.start({"gpu_index": 0, "auto_uv_mode": "adaptive"})
-            for line in events.read_text().splitlines()[:44]:
-                event = json.loads(line)
-                page.session.handle_event(event)
-                if event["event"] == "probe_start":
-                    page.engine.log_lines.append(event["label"])
-            page.render_all()
             window.show()
-            app.processEvents()
-            page.table.scrollToBottom()
-            app.processEvents()
-            if not window.grab().save(str(output)):
-                raise RuntimeError(f"Could not save {output}")
+            for event in replay_events():
+                kind = event["event"]
+                page.apply_update(page.session.handle_event(event))
+                if kind == "final_result":
+                    running.return_value = False
+                    page.session.finish(0, False)
+                    page.plot.clear_load_markers()
+                elif kind == "probe_start":
+                    page.append_log(str(event["label"]))
+                if kind not in ("load_telemetry", "final_result"):
+                    continue
+                final = event.get("stage") == "final-verify"
+                poster = final and page.session.active_tier == "performance" and event.get("workload") == "cuda"
+                if not gif and not poster:
+                    continue
+                page.refresh_view()
+                QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+                app.processEvents()
+                page.table.scrollToBottom()
+                app.processEvents()
+                frame = window.grab()
+                if poster and not frame.save(str(output)):
+                    raise RuntimeError(f"Could not save {output}")
+                if gif:
+                    index = len(frames)
+                    if not frame.save(str(directory / f"{index}.png")):
+                        raise RuntimeError(f"Could not save frame {index}")
+                    delay = 2.4 if kind == "final_result" else 0.32 if final else 0.2
+                    frames.append((index, delay))
             window.hide()
+        if gif:
+            encode_tour(directory, frames)
     print(output)
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gif", action="store_true", help="Also generate the README tour with ffmpeg.")
+    args = parser.parse_args()
     app = QtWidgets.QApplication([])
     install_theme(app, AppearanceSettings(theme="dark", accent="penguinburner"))
-    render_scan(app)
+    render_scan(app, args.gif)
     page = QtWidgets.QWidget()
     page.setStyleSheet(focus_visible(scan_page_stylesheet()))
     name = "NVIDIA GeForce RTX 5080"

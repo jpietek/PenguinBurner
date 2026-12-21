@@ -333,7 +333,7 @@ Change overlay settings while a wrapped game is running:
 | `penguin-burner-cli --overlay-scale-down` / `--overlay-scale-up` | Alt+[ / Alt+] |
 | `penguin-burner-cli --overlay-position-prev` / `--overlay-position-next` | Alt+< / Alt+> |
 
-Set up desktop bindings through **Keyboard shortcuts…** in the Overlay tab.
+Set up desktop bindings through **In-Game Overlay → Keyboard shortcuts…**.
 See the [overlay guide](docs/features/overlay.md#changing-the-overlay-without-leaving-the-game)
 for KDE/GNOME setup, direct settings commands, and visibility overrides.
 

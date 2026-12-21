@@ -4,10 +4,12 @@ Auto-UV tests your GPU with Q2RTX and CUDA, finds stable voltage/frequency
 settings, and saves verified profiles. **Full scan** tests Efficiency,
 Balanced and Performance in order. **Selected profile** tests one tier.
 
-![Auto-UV candidate sweep](../assets/auto-uv-scan.png)
+![Performance in final verification after Efficiency and Balanced completed on an RTX 5080](../assets/auto-uv-scan.png)
 
 Select a row to inspect its curve. Efficiency stays green, Balanced blue and
-Performance orange. Verified curves stay solid as you compare runs.
+Performance orange. The confirmed curve is solid during final verification.
+Earlier tiers stay visible as you compare runs.
+[Watch the accelerated 0.9.0 replay](../assets/auto-uv-full-scan-demo.gif).
 
 > GPU tuning can crash the driver or freeze the system. Auto-UV records
 > interrupted probes so later scans avoid the same voltage/clock region.
@@ -15,8 +17,9 @@ Performance orange. Verified curves stay solid as you compare runs.
 ## Run a scan
 
 1. Close games and other demanding GPU workloads.
-2. Click **Setup Auto Undervolt**, select the NVIDIA GPU and scan scope,
-   then start. For **Selected profile**, choose the tier to test.
+2. Click **Setup Auto Undervolt** and choose the GPU and scan scope. For
+   **Selected profile**, choose the tier to test. Review the
+   [tier settings](#custom-tier-targets) and click **Start Auto Undervolt**.
 3. Watch the measurements and log. When prompted, review the passing
    candidates, choose a verification duration and confirm your choice.
    The scan estimate excludes this final verification time.
@@ -156,8 +159,8 @@ for crash recovery, saved checkpoints, and deliberate resets.
 
 ## After the scan
 
-Use **Profiles → Apply** to select a saved curve. Enable **Apply on startup**
-before applying to save it for boot; enable **Silent fan curve** for quieter
+In **Profiles**, select a saved curve and click **Apply**. Enable **Apply on startup**
+before applying to save it for boot. Enable **Silent fan curve** for quieter
 cooling. See [profile management](profile-management.md) for verification,
 export, and multi-GPU behavior.
 

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 from pathlib import Path
 
@@ -37,6 +38,8 @@ def main() -> None:
                 assert tier["saved_curve_matches_final_probe"]
     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     template = (root / "template.html").read_text()
+    screenshot = (root.parents[1] / "assets/auto-uv-scan.png").read_bytes()
+    template = template.replace("__AUTO_UV_PNG__", base64.b64encode(screenshot).decode("ascii"))
     for name in ("recovery", "scan", "baseline", "voltage", "custom", "clock", "final"):
         template = template.replace(
             f"__{name.upper()}_SVG__", (root / "diagrams" / f"{name}.svg").read_text()
