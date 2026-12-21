@@ -193,11 +193,14 @@ def test_ppa_docs_promise_generated_artifacts_stay_out_of_git() -> None:
 
 def test_ppa_surfaces_target_supported_ubuntu_series() -> None:
     readme = Path("packaging/debian/README.md").read_text(encoding="utf-8")
+    install = Path("docs/install.md").read_text(encoding="utf-8")
     source_builder = Path("scripts/build-deb-source.sh").read_text(encoding="utf-8")
     publisher = Path("scripts/publish-ppa.sh").read_text(encoding="utf-8")
 
     assert "Ubuntu 26.04 `resolute`" in readme
     assert "Ubuntu 25.10 `questing`" not in readme
+    assert "Ubuntu 26.04" in install
+    assert "Ubuntu 25.10" not in install
     assert "questing" not in source_builder
     assert "series_list=(resolute)" in publisher
     assert "questing" not in publisher

@@ -27,8 +27,8 @@ Usage: $0 [resolute] [devel]
 Runs the requested scenarios (default: all). Each scenario stages a source
 tree from the current git HEAD with packaging/debian as its debian/
 directory, vendors the cargo dependencies, builds the binary package with
-dpkg-buildpackage, then asserts the .deb contains the daemon, the NVAPI shim
-DLL, and the Vulkan latency layer.
+dpkg-buildpackage, checks the native payload, then installs the .deb and
+renders the Qt window offscreen.
 EOF
 }
 
@@ -73,8 +73,10 @@ git -C "$ROOT" archive --format=tar.gz --prefix="penguin-burner-${version}/" \
 for scenario in "${scenarios[@]}"; do
     image="$(scenario_image "$scenario")"
     echo "==> scenario $scenario ($image)"
+    # Expand the build variables inside the container.
+    # shellcheck disable=SC2016
     "$ENGINE" run --rm --network "$NETWORK" \
-        -v "$work_dir:/work:ro" \
+        -v "$work_dir:/work:ro,Z" \
         -e SCENARIO="$scenario" -e VERSION="$version" \
         "$image" bash -euo pipefail -c '
         export DEBIAN_FRONTEND=noninteractive
@@ -112,6 +114,18 @@ EOF
                 exit 1
             fi
         done
+        # Exercise only installed modules. Ubuntu splits PySide6 into separate
+        # packages, so the CLI can work even when the GUI cannot start.
+        apt-get -qq install -y --no-install-recommends "$deb" >/dev/null
+        cd /usr/lib/penguin-burner/lib/python*/*-packages
+        QT_QPA_PLATFORM=offscreen python3 - <<PY
+from PySide6.QtWidgets import QApplication
+from ui.shell_window import ShellWindow
+
+app = QApplication([])
+window = ShellWindow()
+assert not window.grab().isNull()
+PY
         echo "scenario $SCENARIO OK: $(basename "$deb")"
     '
 done

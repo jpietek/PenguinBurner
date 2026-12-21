@@ -71,6 +71,9 @@ def test_native_packages_install_pyside6_runtime_dependency() -> None:
     assert "'pyside6>=6.7'" in arch_pkgbuild
     assert " python3-pyside6.qtcore (>= 6.7)," in debian_control
     assert " python3-pyside6.qtgui (>= 6.7)," in debian_control
+    assert " python3-pyside6.qtnetwork (>= 6.7)," in debian_control
+    assert " python3-pyside6.qtopengl (>= 6.7)," in debian_control
+    assert " python3-pyside6.qtopenglwidgets (>= 6.7)," in debian_control
     assert " python3-pyside6.qtwidgets (>= 6.7)," in debian_control
     assert "Requires:       python3-pyside6 >= 6.7" in rpm_spec
 
