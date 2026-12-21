@@ -21,6 +21,10 @@ libraries.
 2. Restart Steam if the tab shows **Restart Steam to finish**.
 3. Select a game and enable **Wrap this game**.
 4. Choose its mode and other [per-game settings](features/game-library.md#per-game-settings).
+5. To see the latest session after you quit, leave **Capture telemetry** on.
+   Open [Perf Profile](features/game-perf-profile.md) beside **Play**.
+
+![Dinkum in the Steam library with the Recorded filter active](assets/game-library-recorded.png)
 
 Scanning does not change launch options. Enabling a game adds the wrapper to
 that game's options and preserves the existing command. Settings are stored

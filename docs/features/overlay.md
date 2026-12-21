@@ -2,16 +2,17 @@
 
 > Feature guide — see the [README](../../README.md) for the project overview.
 
-The overlay shows live FPS, latency, GPU telemetry, and the active profile
-while you play.
+The overlay shows live FPS, latency, GPU telemetry and the active profile
+while you play. To revisit a session later, use
+[Game Library → Perf Profile](game-perf-profile.md).
 
 <!-- Regenerate with: python scripts/render-overlay-settings.py -->
-![Overlay configuration tab](../assets/overlay.png)
+![In-Game Overlay with the illustrative HUD preview and selected metrics](../assets/overlay.png)
 
 ## Enabling the overlay
 
 In [Game Library](game-library.md), enable **Wrap this game** and **Overlay**.
-Use the Overlay tab to choose fields and appearance. For manual launch options,
+Use **In-Game Overlay** to choose fields and appearance. For manual launch options,
 see [Steam](../steam.md#manual-launch-options), [Lutris](lutris.md),
 [Heroic](heroic.md) or [Faugus](faugus.md).
 
@@ -71,8 +72,9 @@ selected.**
   than padded with spaces, because every character has its own.
 - **Position** — which corner the readout sits in: top left,
   top center, top right (the default), bottom left, or bottom right.
-- **Target FPS** — the reference frame rate, shared with
-  [Adaptive Undervolting](./adaptive-uv.md).
+
+To change the FPS goal for [Adaptive Undervolting](adaptive-uv.md), select
+the game in **Game Library** and enable **Per-game target**.
 
 Settings changes use **Blended**, with no renderer selector. It supports
 translucency and rounded corners, and retains the automatic solid fallback
@@ -210,11 +212,10 @@ Alt+< goes in reverse. These actions preserve the selected fields, visibility,
 font and other settings. On layouts where `<` and `>` require Shift, hold
 Shift as well as Alt, or choose different keys in desktop settings.
 
-With no override in place the game is following its launch setting, which is
-**Enable overlay** on the Overlay tab — so the first `--overlay-toggle` hides
-an overlay that tab shows, and shows one it hides. A game launched with its
-own `PB_OVERLAY=1` launch option is the exception: the shortcut cannot see that
-option, so with **Enable overlay** off it takes a second press to hide it.
+With no override, the first `--overlay-toggle` flips the saved **On / Off**
+setting in **In-Game Overlay**. If the game starts with `PB_OVERLAY=1` while
+that switch is off, press the shortcut twice to hide the overlay. The
+shortcut cannot see a game's individual launch options.
 
 ### Binding a key
 
@@ -260,7 +261,7 @@ clocks move. **CPU temperature** uses the same colours but reaches them later, a
 The active **tier** and the **UV offset** carry their own accents:
 they are the two things this tool changes, as opposed to merely reports.
 
-**Power W** is deliberately not coloured. An absolute watt threshold says
+**Power draw** uses a neutral colour. An absolute watt threshold says
 nothing without knowing the card's board limit, and the overlay is not told what
 that limit is.
 
@@ -276,7 +277,7 @@ and the field list all follow it without a restart.
 It needs `vkcube`, from the **vulkan-tools** package. Without it the button says
 so and nothing else on the tab is affected.
 
-The Overlay tab's preview paints the same rows, in the same colours, over a
+The **In-Game Overlay** preview paints the same rows, in the same colours, over a
 stand-in game frame, so the accents, the panel's translucency and the corner
 the box sits in all read before a game is launched. It is drawn against a
 1440p frame, which is what lets **Scale** show how much of the screen
@@ -312,8 +313,9 @@ row, so the longest cell sets the first column's width for all of them.
 
 ## GPU hotspot temperature
 
-In the Overlay tab's **GPU** section, enable **Hotspot C** to show the hottest
-GPU sensor separately from **Temp C**. The **HUD** layout gives it a `hotspot`
+In **In-Game Overlay**, choose **Edit** beside **GPU**. Enable **Hotspot
+temperature** to see the hottest GPU sensor alongside **GPU temperature**.
+The **HUD** layout gives it a `hotspot`
 row with a value such as `79 C`; **Table** shows `HOT 79 C` beside the core
 temperature. Both the desktop preview and the running overlay follow the saved
 toggle. It is off by default; the **Biggest** detail preset includes it.
@@ -342,9 +344,10 @@ process, not from the daemon:
   are single frames and will look spiky: one alt-tab or shader compile sets
   the minimum for the rest of the session.
 
-**Frame time graph** has three modes in Overlay Setup → **Frame timing graphs**:
+Enable **Frame time graph** under **Frame rate → Edit**. Use
+**Appearance → Frame timing graphs** to choose one of three modes.
 
-- **Base frames**: raw intervals between original NVAPI simulation-start
+- **Base frames (pre-FG)** shows raw intervals between original NVAPI simulation-start
   markers. The NVAPI bridge publishes a bounded shared-memory buffer that the
   overlay reads each frame, independently of the GPU telemetry poll. The
   original marker timestamps are used rather than FIFO arrival time: Wine's
@@ -408,7 +411,7 @@ presents: about a second at 120 FPS, half a second at 240 FPS and four seconds
 at 30 FPS. With 120 frames, the 1% low is the average of the two slowest. That
 is a short window: compare it with MangoHud's or RTSS's lows only loosely,
 since those count from a reset rather than over the last second. Because the
-desktop app cannot see a running game's frametimes, the Overlay tab shows
+desktop app cannot see a running game's frametimes, **In-Game Overlay** shows
 example values for these three rather than live ones.
 
 ## Pre-frame-generation FPS
@@ -427,7 +430,7 @@ raw-output, and frame-generation detection rules.
 
 ## Frame latency estimate
 
-Enable **Frame latency ms** in **In-Game Overlay → Frame rate**. The row shows
+Enable **Frame latency** in **In-Game Overlay → Frame rate → Edit**. The row shows
 `LAT AVG` (`lat avg` in HUD), or `LAT P95` with an older daemon. Reflex input to
 GPU completion is preferred. A `~` prefix identifies estimated latency.
 
@@ -453,9 +456,9 @@ can keep the HUD visible while using neural rendering. Configure DLSS 5 in
 your compatible OptiScaler setup; PenguinBurner also offers an optional
 NR GPU-time readout through the supported interfaces described below.
 
-To measure NR GPU time, enable the overlay and **DLSS 5 neural rendering GPU time**
-in the Overlay tab, then launch or restart the
-wrapped game. The overlay displays **dlss5 nr 2.20 ms**, for example. The setting
+To measure NR GPU time, enable the overlay and choose **Edit** beside
+**Frame rate** in **In-Game Overlay**. Enable **DLSS 5 neural rendering GPU time**
+and launch or restart the wrapped game. The overlay displays **dlss5 nr 2.20 ms**, for example. The setting
 is also available as `nr_gpu_ms` in the overlay configuration's `items` list.
 Changing visibility applies live; starting capture requires a game restart.
 

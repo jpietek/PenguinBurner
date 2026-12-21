@@ -3,6 +3,10 @@
 Install the NVIDIA proprietary driver and CUDA first. PenguinBurner supports
 RTX 30 (Ampere), RTX 40 (Ada), and RTX 50 (Blackwell) cards.
 
+For a look at [0.9.0](release-notes-0.9.0.md), see the
+[window tour](assets/auto-uv-full-scan-demo.gif). After installation, follow
+the [quick start](../README.md#quick-start) to run Auto UV or set up a game.
+
 The driver must provide `libnvidia-ml.so.1` for NVML telemetry/GPU discovery,
 `libnvidia-api.so.1` for NVIDIA V/F curve control, the Vulkan runtime for Q2RTX,
 and `libcuda.so.1` for the CUDA companion test. PenguinBurner reads GPU identity

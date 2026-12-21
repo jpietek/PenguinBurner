@@ -16,7 +16,7 @@ Create profiles with [Auto-UV](auto-uv.md), then enable Adaptive per game in
 | Performance | Higher clock target with Auto-OC. |
 
 Auto-UV assigns tiers when saving profiles. To change one, right-click a
-profile in **Profiles → Assign Tier**; **None** removes the assignment.
+row in **Profiles** and choose **Assign tier**. **None** removes the assignment.
 All three scan presets default to two rising tail bins;
 [CLI Aggressive Boost](auto-uv.md#cli-only-boost-and-freeze-recovery) uses four.
 
@@ -25,8 +25,10 @@ that profile. Verify imported or edited curves before relying on them.
 
 ## How runtime switching works
 
-Set a game's **Auto-UV mode** to **Adaptive**. Its target defaults to the
+Set a game's **Saved Auto-UV mode** to **Adaptive**. Its target defaults to the
 system-wide value, initially 60 FPS. Enable **Per-game target** to override it.
+After a game, open [Perf Profile](game-perf-profile.md) to compare the
+recorded FPS and 1% low with the configured target.
 
 - Sustained headroom lets Adaptive move toward Efficiency.
 - A missed target can promote to a higher tier; a clearly severe slowdown can
@@ -72,5 +74,5 @@ Use `balanced`, `performance`, or `none` for other assignments. Profile IDs
 come from `pburn-cli --list-auto-uv-profiles`.
 
 The system-wide target is `[adaptive] target_fps` in runtime configuration,
-overridden by `PENGUIN_BURNER_ADAPTIVE_TARGET_FPS`. The Overlay tab's
-**Target FPS** control shows the same setting.
+overridden by `PENGUIN_BURNER_ADAPTIVE_TARGET_FPS`. In **Game Library**, turn
+off **Per-game target** to follow that value. The row shows the inherited FPS.

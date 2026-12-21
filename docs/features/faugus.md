@@ -1,6 +1,6 @@
 # Faugus Launcher in Game Library
 
-![Diablo III in Faugus, with Adaptive tuning, Proton selection and overlay controls](../assets/game-library-faugus.png)
+![Diablo III in Faugus with Adaptive tuning, overlay and telemetry capture enabled](../assets/game-library-faugus.png)
 
 Native and Flatpak installations share the same integration. When both have a
 configured library, PenguinBurner prefers native while its executable is
@@ -15,7 +15,8 @@ profile modes, Adaptive targets and overlay visibility also update live in
 confirmed wrapped sessions.
 
 See [per-game settings](game-library.md#per-game-settings) for profiles,
-Adaptive targets, GPU selection, and overlay controls. Games you have hidden in
+Adaptive targets, GPU selection and overlay controls. Use
+[Perf Profile](game-perf-profile.md) to review captured sessions. Games you have hidden in
 Faugus are not listed; unhide them there to configure them here.
 
 ## Proton version

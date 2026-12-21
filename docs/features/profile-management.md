@@ -70,6 +70,11 @@ NVIDIA profile and a writable folder. You can also right-click a row in
 **Profiles** and choose **Export LACT** to preselect that profile. Enable
 **Silent fan curve** first to include the saved fan settings.
 
+![Export LACT with a verified 925 mV Performance curve and an example folder](../assets/export-lact.png)
+
+The file contains the selected curve. Adaptive switching between tiers
+stays in PenguinBurner.
+
 PenguinBurner reads the first GPU ID from the folder's `config.yaml`
 or, if needed, from `/etc/lact/config.yaml`. The export replaces the folder's
 `config.yaml`, so back up any existing file first.

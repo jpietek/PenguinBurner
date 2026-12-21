@@ -7,7 +7,9 @@ PenguinBurner can show a latency number and a pre-frame-generation FPS number
 when the game exposes enough timing information. These fields are optional
 signals, not normal GPU counters. Clocks, voltage, power, temperature, and GPU
 load come from GPU telemetry. Latency and base FPS come from the game/render
-path.
+path. For a saved session, open **Game Library → Perf Profile**. The
+[recording guide](game-perf-profile.md#read-the-fingerprint) shows a game
+with frame generation and an estimated latency reading.
 
 ## Launch Paths
 

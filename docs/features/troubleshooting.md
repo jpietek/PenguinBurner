@@ -99,6 +99,14 @@ The boot summary lists every saved GPU UUID and a replay outcome such as
 `applied`, `active`, `stock-skipped`, `gpu-not-detected`, or `stock-fallback`.
 Include this output when reporting missing cards or boot recovery problems.
 
+### Perf Profile has no recording
+
+Select the game in **Game Library**. Check **Wrap this game**, choose
+**Adaptive** or a fixed tier and enable **In game → Capture telemetry**.
+Launch the game again. Use **Filters → Recording → Recorded** to find saved
+sessions. A **Warming up** message means the recording is shorter than five
+minutes. The [frametime graph](game-perf-profile.md#short-sessions) is already available.
+
 ### The game closed but PenguinBurner still shows Stop or Running
 
 A wrapped Battle.net, Ubisoft Connect, EA app or other store launcher may still

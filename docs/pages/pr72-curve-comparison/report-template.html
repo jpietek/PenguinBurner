@@ -15,7 +15,15 @@
 <header><div class="wrap"><div class="brandbar"><div class="wordmark">PenguinBurner <small>CURVE REVIEW</small></div><a class="tag" href="https://github.com/jpietek/PenguinBurner/pull/72">PR 72 ↗</a></div>
 <div class="hero"><div><div class="eyebrow">Before / after · RTX 5070 Ti</div><h1>Same GPU.<br><span>Smoother transitions.</span></h1><p>September 6 brings smaller curve steps and all three profiles marked verified. Compare the latest saved curves with the oldest pre-smoothing runs, or switch to the September 5 reference.</p></div><div class="hero-facts"><div><b>9 profiles</b><small>Three tiers · three generations</small></div><div><b>127 points</b><small>Same native voltage grid</small></div><div><b>1027c01</b><small>Latest build reported by contributor</small></div><div><b>Unfiltered</b><small>Straight lines between saved points</small></div></div></div></div></header>
 <main class="wrap">
-<section class="panel" style="margin-top:28px"><div class="eyebrow">Latest / September 6</div><h2>All three tiers, on one scale.</h2><p>Saved target curves · 0–3,250 MHz on every frequency plot. The selected anchors are marked; actual loaded clocks are shown below.</p><div class="legend" style="padding:0"><span style="color:#087a62">● Efficiency · 850 mV / 2,500 MHz</span><span style="color:#326bc2">● Balanced · 910 mV / 2,700 MHz</span><span style="color:#a7479a">● Performance · 925 mV / 2,880 MHz</span></div><div id="all-tiers"></div></section>
+<details class="panel" id="profiles-window" style="margin-top:28px">
+  <summary style="cursor:pointer;font-weight:650">See saved curves in PenguinBurner 0.9.0</summary>
+  <p>Open <strong>Profiles</strong> and select a row to compare the saved curve with the dashed stock curve.
+    The window shows an RTX 5080 example. The comparison below uses the contributor’s original RTX 5070 Ti profiles.</p>
+  <img src="data:image/png;base64,__PROFILES_PNG__" alt="Profiles with Performance selected, its voltage and frequency curve, and the fan curve" style="display:block;width:100%;height:auto">
+  <p><a href="https://github.com/jpietek/PenguinBurner/blob/main/docs/features/profile-management.md">Profile management</a> ·
+    <a href="https://github.com/jpietek/PenguinBurner/blob/main/docs/features/game-perf-profile.md">Review game telemetry</a></p>
+</details>
+<section class="panel" style="margin-top:28px"><div class="eyebrow">Latest / September 6</div><h2>All three tiers, on one scale.</h2><p>Saved target curves · 0–3,250 MHz on every frequency plot. The selected anchors are marked; actual loaded clocks are shown below.</p><div class="legend" style="padding:0"><span style="color:#087a62">● Efficiency · 850 mV / 2,500 MHz</span><span style="color:#326bc2">● Balanced · 910 mV / 2,700 MHz</span><span style="color:#b04c04">● Performance · 925 mV / 2,880 MHz</span></div><div id="all-tiers"></div></section>
 <div class="toolbar" style="margin-top:24px;border:1px solid var(--line);border-radius:10px"><label for="reference"><b>Before reference</b></label><select id="reference"><option value="before">Oldest · August / pre-smoothing</option><option value="previous">September 5 · 4628f82</option></select><span class="small muted">After always uses September 6 · 1027c01</span></div>
 <div class="section-heading"><div><div class="eyebrow">01 / Smoothness at a glance</div><h2>The biggest kinks get smaller.</h2></div><span class="small muted">Select a tier to inspect its original points ↓</span></div>
 <div class="overview" id="overview" role="tablist" aria-label="Profile tier"></div>
@@ -111,7 +119,7 @@ $('#archives').innerHTML=DATA.archives.map(a=>`<p><a href="${a.url}">${a.file}</
 $('#files').innerHTML=TIERS.map(t=>`<p><b>${title(t)}</b></p><ul>${['before','previous','after'].map(s=>`<li>${DATA.labels[s]}: ${DATA.tiers[t][s].file}<br>SHA-256 ${DATA.tiers[t][s].sha256}</li>`).join('')}</ul>`).join('');
 function allTiers(){
  const W=Math.max(330,Math.min(1100,$('#all-tiers').clientWidth)),H=W<600?290:350,L=65,R=22,T=28,B=43;
- const x=v=>L+(v-450)/790*(W-L-R),y=f=>H-B-f/3250*(H-T-B),colors=['#087a62','#326bc2','#a7479a'];
+ const x=v=>L+(v-450)/790*(W-L-R),y=f=>H-B-f/3250*(H-T-B),colors=['#087a62','#326bc2','#b04c04'];
  let svg=`<svg style="display:block;width:100%" viewBox="0 0 ${W} ${H}" role="img" aria-label="Latest three tier curves, 0 to 3250 MHz"><title>September 6: Efficiency, Balanced and Performance</title>`;
  for(const f of [0,500,1000,1500,2000,2500,3000,3250])svg+=`<line class="grid" x1="${L}" y1="${y(f)}" x2="${W-R}" y2="${y(f)}"/><text class="tick-label" x="${L-10}" y="${y(f)+4}" text-anchor="end">${fmt(f,0)}</text>`;
  for(let v=500;v<=1200;v+=W<600?200:100)svg+=`<text class="tick-label" x="${x(v)}" y="${H-B+23}" text-anchor="middle">${fmt(v,0)}</text>`;

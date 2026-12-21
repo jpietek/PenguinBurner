@@ -77,6 +77,7 @@ orig tarball already accepted by Launchpad so its immutable checksum does not
 change:
 
 ```bash
-PPA_ORIG_TARBALL=/path/to/penguin-burner_0.7.7.orig.tar.gz \
-  DEBIAN_REVISION=2 scripts/publish-ppa.sh 0.7.7 resolute
+version=0.9.0
+PPA_ORIG_TARBALL="/path/to/penguin-burner_${version}.orig.tar.gz" \
+  DEBIAN_REVISION=2 scripts/publish-ppa.sh "$version" resolute
 ```

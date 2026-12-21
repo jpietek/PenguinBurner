@@ -2,9 +2,9 @@
 
 [Back to profile management](profile-management.md)
 
-With one GPU, the disabled target selector identifies the card. With multiple
-GPUs, selecting a target filters out
-profiles bound to other cards; legacy/unassigned profiles remain visible so
+With one GPU, the [Profiles toolbar](profile-management.md#the-table) names
+the card when all rows belong to it. With multiple GPUs, **Target GPU** filters
+out profiles bound to other cards. Legacy or unassigned profiles remain visible so
 they can be verified and bound. Tier assignments and the startup checkbox are
 kept per GPU. A legacy profile can be used directly on a one-GPU system; on a
 multi-GPU system it must be verified on the intended card first.

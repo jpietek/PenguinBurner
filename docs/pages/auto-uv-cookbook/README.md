@@ -1,5 +1,10 @@
 # Auto-UV cookbook and RTX 5080 verification
 
+The 0.9.0 window example uses [the Auto UV capture](../../assets/auto-uv-scan.png).
+After [refreshing it](../../assets/README.md), run
+`python docs/pages/auto-uv-cookbook/build_report.py` from the repository root.
+The image is embedded for offline viewing. The September data remains separate.
+
 The diagrams are editable Mermaid sources in `diagrams/*.mmd`, styled by
 `diagrams/config.json` (including a fixed drawing seed). Render them with **Mermaid CLI 11.12.0** and an installed
 Chrome/Chromium browser; the rendering script checks the CLI version. To install

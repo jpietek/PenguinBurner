@@ -1,91 +1,102 @@
 # Game Perf Profile
 
-> Feature guide — see the [README](../../README.md) for the project overview and
-> [overlay.md](./overlay.md) for the in-game overlay the same telemetry feeds.
+**Perf Profile** keeps the latest **30 minutes** of captured play for each
+game. Use it to answer questions after you quit. Did the frame rate meet your
+target? Was a slowdown a single hitch or a long stretch of slow frames? How
+much power did the GPU draw?
 
-Game Perf Profile is a per-game telemetry fingerprint. While a PenguinBurner-enabled
-game runs, the daemon records a rolling **30-minute window** of everything it
-already measures — every rendered frame's frametime plus a per-second snapshot
-of clock, memory clock, voltage, power, GPU/CPU load, fan, temperature,
-undervolt offset, FPS, latency, and the active profile tier. The window is
-summarized into a five-spoke radar you learn to recognize at a glance: how
-demanding a game is, where its bottleneck lives, and how fluent its
-**pre-frame-generation** frames really were.
+## Find a recording
 
-## Where it appears
+1. In [Game Library](game-library.md), enable **Wrap this game** and choose
+   **Adaptive** or a fixed tier. Leave **In game → Capture telemetry** on.
+   A change to this switch takes effect on the next launch.
+2. Play the game. After it closes, use **Filters → Recording → Recorded**
+   to find games with saved data.
+3. Select a game and hover over **Perf Profile** next to **Play** for a
+   summary. Click it to open the full view. **Back to Game Library** returns
+   to the same selection.
 
-- **Game Library tab** — a **Perf Profile** button sits beside **Play** in the
-  header of the selected game, whichever launcher it comes from (Steam, Lutris,
-  Heroic, Faugus). **Hover** it for a quick peek (fingerprint, median and 1%-low
-  frametimes, power draw, latency); **click** it to open the full detail. For a game without recorded telemetry the button explains how to start recording. Each game has a
-  **Capture telemetry** switch under *In game* (on by default); turning it off
-  stops new capture from the next launch.
-- **Perf Profile in Game Library** — the full view: the large fingerprint, a stat row, and a
-  **frametime graph** in milliseconds. The 30-minute overview draws the median
-  frametime over a band reaching the 1% worst frames, with a red dot wherever a
-  frame hitched: over 33 ms and at least twice the frames around it, so a 60 fps
-  cap or a 30 fps game does not read as stutter. **Live** zooms to the last
-  10, 30 or 60 s at per-frame resolution, with stutter needles.
+![Hover preview for MOUSE showing 119 FPS, a 110 FPS 1% low, 257 W and estimated latency](../assets/perf-peek.png)
 
-A game needs at least **5 minutes** of captured play before it earns a
-fingerprint; until then the fingerprint is a dashed "warming up" outline, while
-the stat row and frametime graph already show what was recorded. A session that
-is still running draws its fingerprint early and labels it as settling.
+## Read the recording
 
-Frametimes are **pre-frame-generation** when the game sends base-frame markers.
-Menus and loading screens usually send none, so for those stretches the graph
-and stats fall back to the raw present cadence — the frames that actually
-reached the screen.
+![MOUSE: P.I. For Hire on Performance with a steady frametime line and a hitch near the end](../assets/perf-profile.png)
 
-## The five spokes
+In this saved **MOUSE: P.I. For Hire** session, the median was **119 FPS**
+against a **75 FPS** target. The **1% low** was **110 FPS**. One red dot near
+the right edge of the graph is worth a closer look.
 
-| Spoke | Meaning | Normalized against | Reads | Fine band |
-| --- | --- | --- | --- | --- |
-| **PWR** | median board power | the card's power limit | ↓ lower is cheaper | under 60 % |
-| **GPU** | median GPU load | 100 % | — | none |
-| **CPU** | median hottest-thread load | 100 % | ↓ lower is cheaper | under 80 % |
-| **FPS** | median rendered FPS | the game's target FPS | ↑ higher is better | 95 % of target or more |
-| **1% LOW** | 1% low FPS | median FPS (consistency) | ↑ higher is better | 85 % or more |
+- **Frame rate** shows median FPS, 1% low, corresponding frametimes and the
+  configured target. **This game** identifies a per-game target. **System-wide**
+  means the game follows the default.
+- **GPU and system** shows the median power, GPU clock, GPU and busiest CPU
+  thread usage, GPU temperature and fan speed over the recording.
+- **Frametime** reads left to right, ending at the newest frame. The line
+  tracks the median in each interval. The band extends to the 99th percentile,
+  the slowest 1% boundary. A red dot marks a frame that took at least 33.3 ms
+  and at least twice the local median. The legend reports the worst frame when
+  it exceeds the plotted range.
 
-In the large fingerprint each spoke is labelled with its value in its own unit
-(watts, fps, load %), and each vertex dot is green when the value sits inside
-its spoke's fine band and amber outside it. The unnumbered rings sit at 25, 50,
-75 and 100 % of each spoke's scale. **1% LOW** shows the measured FPS; only its
-position uses the ratio of 1% low to median FPS. FPS and 1% LOW belong at the
-outer ring; PWR and CPU are costs, so closer to the center means more headroom.
-GPU load has no band: high load is a
-bottleneck when FPS misses its target and simply full use when it does not, so
-its dot stays neutral.
+Switch on **Live** and choose **10 s**, **30 s** or **60 s** to see individual
+frames at the end of the recording. With the game running, this view refreshes
+once a second. On a saved recording it stays on the last frames.
 
-Latency has no spoke: it is not reliably measurable for games without Reflex
-markers, so it never shapes the fingerprint. When the overlay has a latency
-reading it appears as a **LATENCY** number in the tab's stat row: the session
-median of the same average the in-game `LAT` shows. Like `LAT` it carries a
-`~` when any of the session's readings was an estimate rather than an
-input-to-GPU measurement, as for games without Reflex markers (see
-[Latency and frame-generation FPS](latency-fg.md)). The **1%-LOW** stat row also
-shows the measured FPS and its corresponding frametime in milliseconds.
+![The final 60 seconds of the same recording with a cluster of slow frames about 48 seconds before the end](../assets/perf-frames.png)
 
-Read the spokes, not the blob's area — the shape is the signature. A fat kite
-leaning into PWR/GPU is a heavyweight; a tall CPU spike with a small GPU spoke
-is a CPU-bound title; full FPS/LOW spokes with everything else tiny is a light,
-buttery game.
+Here the single dot in the overview resolves into a cluster of slow frames
+about 48 seconds before the end. Most of the surrounding frames took about
+8 ms. The tallest spikes extend beyond the chart scale.
+
+## Read the fingerprint
+
+Each spoke has its own scale. The label shows the measured value, and the
+distance from the center shows how it compares with a reference. A green dot
+is in range, a hollow amber dot is outside the range and gray has no threshold.
+
+| Spoke | Measurement | Outer ring | In range |
+| --- | --- | --- | --- |
+| PWR | Median board power | Board power limit | Up to 60% of the limit |
+| GPU | GPU load | 100% | No threshold |
+| CPU | Busiest CPU thread | 100% | Up to 80% |
+| FPS | Median FPS | Target FPS | At least 95% of target |
+| LOW | 1% low FPS | Median FPS | At least 85% of median FPS |
+
+![007 First Light with a 75 FPS target, 54 FPS median, 46 FPS 1% low and 99% GPU use](../assets/perf-007-detail.png)
+
+In **007 First Light**, the GPU ran at **99%** while the median stayed below
+target at **54 FPS**. The LOW spoke is still green because **46 FPS** is
+within range relative to the median. The FPS spoke is amber because the
+target was **75 FPS**.
+
+The **frame-gen seen** label means the game used frame generation during
+the recording. Where base-frame markers are available, frametimes track
+rendered frames before frame generation. Otherwise the recorder uses the
+game's Present cadence. A `~` before latency marks an estimate. See
+[Latency and frame-generation FPS](latency-fg.md) for the timing sources.
+
+## Short sessions
+
+While a game is running, the fingerprint appears early and the view marks
+it as settling. A saved session under **five minutes** shows **Warming up**
+in place of the fingerprint. The measured values and graph remain available.
+
+![Persona 4 Golden after 2.4 minutes with the warming-up indicator and the recorded frametimes](../assets/perf-warming.png)
 
 ## How the data is stored
 
-Recording runs while the daemon manages a wrapped game's profile with
-**Capture telemetry** enabled. To follow a session live in Game Library,
-choose **Adaptive**, **Efficiency**, **Balanced** or **Performance**.
-The daemon writes one ring file per running session under
-`/run/penguin-burner/frame-history/` (about 0.3–0.5 MB) and, when the game
-exits, archives the window trimmed to
-`/var/lib/penguin-burner/frame-history/<game>.ring` — typically well under
-0.5 MB per game. `<game>` is the game's `launcher:id` key with unsafe
-characters escaped, e.g. `steam%3A620.ring` or `heroic%3AFall%20Guys.ring`. Frametimes are stored log-companded at one byte per frame
-(~2 % resolution, 1–250 ms range); exact per-second p50/p99/p99.9 percentiles
-preserve the stutter tail. Only the newest window is kept — Game Perf Profile never
-accumulates lifetime history.
+The daemon records frametimes and one hardware sample per second while it
+manages a wrapped game with telemetry capture enabled. The active recording
+lives in `/run/penguin-burner/frame-history/`. On exit the daemon saves the
+latest window to `/var/lib/penguin-burner/frame-history/<game>.ring`.
+A new recording replaces that game's previous window.
 
-Ring files belong to the user who ran the game and are readable only by them.
-The archive directory cannot be listed, so other local users cannot see which
-games were played.
+The filename uses the launcher's game key with special characters escaped,
+for example `steam%3A620.ring`. Each file belongs to the user who ran the game.
+The archive directory restricts listing and the files are readable only by
+their owner.
+
+Frametimes use one byte per frame, with approximately 2% resolution between
+1 and 250 ms. The recorder also stores per-second p50, p99 and p99.9 values.
+
+Thanks to [@Ernold11](https://github.com/Ernold11) for
+[per-game telemetry history](https://github.com/jpietek/PenguinBurner/pull/137).

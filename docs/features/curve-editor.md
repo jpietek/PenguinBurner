@@ -2,9 +2,9 @@
 
 > Feature guide — see the [README](../../README.md) for the project overview.
 
-PenguinBurner ships an Afterburner-style manual editor for both the
-voltage/frequency curve and the fan curve, with full keyboard control. Open
-either from the **Profiles** tab (right-click → Edit VF Curve / Edit Fan Curve).
+Select a row in [Profiles](profile-management.md). Use **Edit V/F curve** or
+**Edit fan curve** in the toolbar or the row's right-click menu. Both editors
+support keyboard control.
 
 ## VF curve editor
 
@@ -13,7 +13,7 @@ either from the **Profiles** tab (right-click → Edit VF Curve / Edit Fan Curve
 Tune the GPU clock at each voltage bin. Three traces are drawn:
 
 - **Reference** — the stock/default curve.
-- **Edited draft** — your in-progress changes (green).
+- **Edited draft** — your in-progress changes.
 - **Before edit** — the curve as it was when you opened the editor.
 
 Pick a bin (e.g. `885 mV / 2895 MHz`), drag or use arrow keys to move it.
@@ -30,14 +30,20 @@ around it.
 
 ## Editor keys
 
+Use **+** beside **Keys** to open the shortcut list on the plot. Click
+**−** to collapse it again.
+
 | Key | Action |
 | --- | --- |
 | Click | Select point |
 | Ctrl+Click | Add point |
 | Drag / Arrows | Move point |
-| Left / Right | Move along temperature/voltage |
+| Left / Right | Adjust temperature or voltage |
 | Up / Down | Adjust fan speed / clock |
+| Shift+Right | Select the V/F range to the right |
+| Ctrl+L | Flatten the V/F curve from the selected point |
 | Tab / Shift+Tab | Next / previous point |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
 
-**Revert**, **Undo**, **Redo**, **Save**, and **Cancel** are available at all times.
+Use **Undo**, **Redo** or **Revert** to revise an edit. Choose **Save** to
+keep the changes or **Cancel** to close the editor.
