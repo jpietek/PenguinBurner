@@ -1,8 +1,8 @@
 # Documentation captures for 0.9.0
 
-Run these commands from the repository root with PySide6, pyqtgraph, Noto Sans
-and ffmpeg available. The capture scripts use offscreen Qt and the app's dark
-theme. Review each image before sharing it.
+Run these commands from the repository root with PySide6, pyqtgraph, Noto Sans,
+Breeze icons and ffmpeg available. The capture scripts use offscreen Qt and
+the app's dark theme. Review each image before sharing it.
 
 ## Rebuild the tour
 
@@ -11,6 +11,11 @@ RTX 5080 scan, then shows Profiles, the full Game Library, Dinkum's saved
 Perf Profile and the HUD preview over its Steam artwork. Rebuild the GIF
 from the checked-in window captures with `python scripts/render-auto-uv-setup.py --gif`.
 
+All five views in the tour use 2× Qt captures at 2640 × 1864 pixels. The renderers
+scale plot strokes and load the preset icons at that pixel density.
+All scan frames share one GIF palette to keep the colors steady. Each
+following page gets its own palette for its charts and artwork.
+
 `auto-uv-demo.jsonl` contains the stock voltage grid, candidate clocks, selected
 load samples and rounded probe results. It omits device identifiers, system
 paths, timestamps and raw logs. The renderer expands the shared voltage grid
@@ -18,9 +23,11 @@ and feeds the events into the scan session. It skips waiting and candidate
 prompts. Omit `--gif` to refresh only the scan and setup stills.
 
 Run `python scripts/render-doc-dialogs.py` to refresh Profiles, the editors
-and the import and export dialogs. The Profiles table uses the three final
-results with example dates and fan settings. These commands do not run a
-scan, apply profiles or export files to LACT.
+and the import and export dialogs before rebuilding the tour. Profiles and
+the Afterburner example use the three final curves with example dates and
+settings. The editor captures show unsaved changes so you can compare the
+draft with the original. These commands do not run a scan, apply profiles
+or export files to LACT.
 
 ## Game Library and saved sessions
 

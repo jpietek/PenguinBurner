@@ -14,12 +14,14 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("QT_SCALE_FACTOR", "1")
+os.environ.setdefault("QT_SCALE_FACTOR", "2")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
 
+from scripts.capture_plot import scale_plot_pens  # noqa: E402
+from ui.assets import asset_image_path  # noqa: E402
 from ui.design.style import focus_visible, install_theme  # noqa: E402
 from ui.design.tokens import AppearanceSettings  # noqa: E402
 from ui.dialogs import scan_tuning  # noqa: E402
@@ -69,24 +71,32 @@ def replay_events():
 
 
 def encode_tour(directory, frames):
-    # Reuse the full-window PNGs so the tour and the guides stay in sync.
+    scan_frames = len(frames)
+    size = QtGui.QImageReader(str(directory / "0.png")).size()
     for view in ("profiles-management", "game-library-steam", "perf-efficiency", "overlay"):
-        screenshot = QtGui.QImage(str(ASSETS / f"{view}.png"))
-        if screenshot.isNull() or not screenshot.scaled(
-            1320, 932, QtCore.Qt.AspectRatioMode.KeepAspectRatio,
-            QtCore.Qt.TransformationMode.SmoothTransformation,
-        ).save(str(directory / f"{view}.png")):
-            raise RuntimeError(f"Missing capture for {view}")
+        source = ASSETS / f"{view}.png"
+        if QtGui.QImageReader(str(source)).size() != size:
+            raise RuntimeError(f"Expected {source} at {size.width()} × {size.height()}")
+        (directory / source.name).symlink_to(source)
         frames.append((view, 3.6))
     timeline = directory / "frames.txt"
     timeline.write_text("".join(
         f"file {name}.png\nduration {delay}\n" for name, delay in frames
-    ) + f"file {frames[-1][0]}.png\n")
+    ))
     output = ASSETS / "auto-uv-full-scan-demo.gif"
+    # One palette keeps the scan stable. Give each subsequent page its own palette.
+    filters = (
+        "split=3[video][scan][pages];"
+        f"[scan]trim=end_frame={scan_frames},palettegen[shared];"
+        f"[pages]trim=start_frame={scan_frames},palettegen=stats_mode=single[local];"
+        "[shared][local]interleave[palettes];"
+        "[video][palettes]paletteuse=new=1:dither=none"
+    )
     subprocess.run([
         "ffmpeg", "-v", "error", "-y", "-f", "concat", "-i", str(timeline),
-        "-filter_complex", "split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none:diff_mode=rectangle",
-        "-fps_mode", "vfr", "-loop", "0", str(output),
+        "-filter_complex", filters,
+        "-fps_mode", "vfr", "-loop", "0",
+        "-final_delay", str(round(frames[-1][1] * 100)), str(output),
     ], check=True)
     print(output)
 
@@ -97,6 +107,7 @@ def render_scan(app: QtWidgets.QApplication, gif: bool) -> None:
     output = ASSETS / "auto-uv-scan.png"
     with (
         TemporaryDirectory() as temporary,
+        scale_plot_pens(app),
         patch.object(auto_uv_page, "gpu_choices_with_fallback", return_value=([gpu], 0)),
         patch.object(profiles, "detected_gpu_choices", return_value=[gpu]),
         patch.object(profiles, "read_auto_uv_profile_summaries", return_value=[]),
@@ -128,7 +139,14 @@ def render_scan(app: QtWidgets.QApplication, gif: bool) -> None:
                 page.refresh_view()
                 QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
                 app.processEvents()
+                # Fit six complete rows, including when the status bar returns at the end.
+                extra = 6 * page.table.rowHeight(0) - page.table.viewport().height()
+                if extra:
+                    plot, runs = page.splitter.sizes()
+                    page.splitter.setSizes([plot - extra, runs + extra])
                 page.table.scrollToBottom()
+                log = page.log_view.verticalScrollBar()
+                log.setValue(log.maximum())
                 app.processEvents()
                 frame = window.grab()
                 if poster and not frame.save(str(output)):
@@ -167,10 +185,20 @@ def main() -> None:
         supported_memory_clocks_mhz=(15001,),
         supported_graphics_clock_steps_mhz=tuple(range(210, 3151, 15)),
     )
-    output = ROOT / "docs/assets/auto-uv-setup.png"
+    output = ASSETS / "auto-uv-setup.png"
+
+    make_icon = scan_tuning._bias_icon
+
+    def capture_icon(*, filename, **options):
+        # Ask Qt for the original artwork at the capture's device pixel ratio.
+        label = make_icon(filename=filename, **options)
+        path = asset_image_path(filename)
+        if path:
+            label.setPixmap(QtGui.QIcon(str(path)).pixmap(label.pixmap().size()))
+        return label
 
     def capture(dialog):
-        dialog.resize(860, dialog.height())
+        dialog.resize(800, dialog.height())
         dialog.show()
         for button in dialog.findChildren(QtWidgets.QPushButton, "autoUvPresetButton"):
             if button.property("presetId") == "performance":
@@ -199,6 +227,7 @@ def main() -> None:
             scan_tuning, "auto_uv_voltage_floor_range_mv", return_value=(725, 1240)
         ),
         patch.object(scan_tuning, "memory_offset_mhz_range", return_value=(0, 4000)),
+        patch.object(scan_tuning, "_bias_icon", capture_icon),
         patch.object(QtWidgets.QDialog, "exec", capture),
     ):
         scan_tuning.select_scan_tuning(

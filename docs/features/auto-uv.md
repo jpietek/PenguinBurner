@@ -107,7 +107,7 @@ only when power, memory, curve shape, and measurement evidence are compatible.
 
 ## Custom tier targets
 
-![Auto-UV setup with the Performance controls selected](../assets/auto-uv-setup.png)
+<img src="../assets/auto-uv-setup.png" width="800" alt="Full Auto UV scan with the Performance targets selected on an RTX 5080">
 
 Select a preset to see its **voltage target (mV), core clock target (MHz),
 memory offset (MHz), and power limit (W)**. On smaller screens, scroll

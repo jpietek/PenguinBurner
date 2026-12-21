@@ -16,7 +16,7 @@ much power did the GPU draw?
    summary. Click it to open the full view. **Back to Game Library** returns
    to the same selection.
 
-![Hover preview for MOUSE showing 119 FPS, a 110 FPS 1% low, 257 W and estimated latency](../assets/perf-peek.png)
+<img src="../assets/perf-peek.png" width="335" alt="Hover preview for MOUSE showing 119 FPS, a 110 FPS 1% low, 257 W and estimated latency">
 
 ## Read the recording
 
