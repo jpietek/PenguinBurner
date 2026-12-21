@@ -203,6 +203,10 @@ class ScanSession:
 
     # ---------- events ----------
 
+    @property
+    def active_tier(self) -> str | None:
+        return next((tier for tier, state in self.tier_states.items() if state == "active"), None)
+
     def handle_event(self, payload: dict) -> ScanUpdate:
         event = str(payload.get("event", ""))
         update = ScanUpdate(event=event, payload=payload)
@@ -214,16 +218,20 @@ class ScanSession:
             detail = str(payload.get("detail") or "Downloading dependencies").strip()
             update.stage, update.candidate = "Downloading dependencies", ""
             update.progress = dependency_progress(payload.get("percent", 0), detail)
-        elif event == "probe_start":
-            update.hide_progress = True
+        elif event in ("probe_start", "probe_result"):
             update.stage = stage_title(payload.get("stage", "Probe"))
-            update.candidate = probe_text(payload)
-            update.runs = [self.runs.probe_started(payload)]
-            update.probe_marker = payload
-        elif event == "probe_result":
-            update.stage = stage_title(payload.get("stage", "Probe"))
-            update.runs = [self.runs.probe_result(payload)]
-            update.load_marker = payload
+            if event == "probe_start":
+                update.hide_progress = True
+                update.candidate = probe_text(payload)
+                index = self.runs.probe_started(payload)
+                update.probe_marker = payload
+            else:
+                index = self.runs.probe_result(payload)
+                update.load_marker = payload
+            # Auto-OC and final verification use generic stage names. Keep the
+            # tier on the row even after the scan advances or is replayed.
+            self.runs.rows[index].tier = self.active_tier
+            update.runs = [index]
         elif event == "load_telemetry":
             index = self.runs.telemetry(payload)
             update.runs = [] if index is None else [index]

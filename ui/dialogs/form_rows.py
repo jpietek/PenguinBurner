@@ -34,6 +34,27 @@ def dialog_form_layout(*, QtCore, QtWidgets):
     return form
 
 
+def layout_settings_dialog(dialog, body, buttons, *, QtWidgets, width: int) -> None:
+    """Fit the form to the parent screen and keep actions outside the scroll area."""
+    layout = QtWidgets.QVBoxLayout(dialog)
+    layout.setContentsMargins(16, 12, 16, 12)
+    layout.setSpacing(8)
+    scroll = QtWidgets.QScrollArea()
+    scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+    scroll.setWidgetResizable(True)
+    scroll.setWidget(body)
+    layout.addWidget(scroll)
+    layout.addWidget(buttons)
+    dialog.ensurePolished()
+    area = (dialog.parentWidget() or dialog).screen().availableGeometry()
+    width = min(width, int(area.width() * 0.95))
+    margins = layout.contentsMargins()
+    height = body.layout().totalHeightForWidth(width - margins.left() - margins.right())
+    height += margins.top() + margins.bottom() + layout.spacing() + buttons.sizeHint().height()
+    # Leave room for the window manager's title bar and borders.
+    dialog.resize(width, min(height, area.height() - 48))
+
+
 def add_form_row(
     *,
     QtCore,

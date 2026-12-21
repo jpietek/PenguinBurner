@@ -17,13 +17,13 @@
   <a href="https://pepy.tech/project/penguin-burner"><img alt="PyPI downloads" src="https://img.shields.io/pepy/dt/penguin-burner?style=flat-square&logo=pypi&logoColor=white&label=PyPI%20downloads"></a>
 </p>
 
-![PenguinBurner 0.8.4 demo: Auto-UV, profiles, Game Library and redesigned overlay](docs/assets/auto-uv-full-scan-demo.gif)
-
-*Captured from the installed 0.8.4 UI; scan and overlay readings are illustrative.*
-
 PenguinBurner is an open-source NVIDIA GPU tuning app for Linux with
 automatic undervolting, overclocking and adaptive per-game profiles for
 **Steam, Lutris, Heroic and Faugus** in one [Game Library](#game-library).
+
+![PenguinBurner 0.9.0 testing the Performance tier after Efficiency and Balanced](docs/assets/auto-uv-scan.png)
+
+*Auto UV replay on an example RTX 3080. [Earlier 0.8.4 walkthrough](docs/assets/auto-uv-full-scan-demo.gif)*
 
 **One scan. Three verified GPU profiles.**
 
@@ -69,11 +69,11 @@ The GUI, CLI, and scans then use that service without further password prompts.
 1. Install (above) with the NVIDIA driver and CUDA already set up.
 2. Launch PenguinBurner (`penguin-burner` or `pburn`). Flatpak users without
    wrappers should use the [Flatpak guide](docs/flatpak.md).
-3. Click **Setup Auto Undervolt**, choose a performance bias, and let the scan
-   find and verify a stable curve. When it finishes, the verified profile is
-   applied automatically.
-4. In **Profiles**, select a profile and click **Apply**. Enable **Apply on
-   startup** to use it at boot, or **Silent fan curve** for quieter cooling.
+3. In **Auto UV**, click **Setup Auto Undervolt**. Choose **Full scan** for all
+   three tiers or **Selected profile** for one. When prompted, choose a
+   candidate and a duration for final verification.
+4. In **Profiles**, select a saved curve. Choose **Apply on startup** to use
+   it at boot or **Silent fan curve** for quieter cooling, then click **Apply**.
    **Restore defaults** returns the GPU to stock. See [profile management](docs/features/profile-management.md)
    for multi-GPU settings and other actions.
 5. For per-game tuning — including **Adaptive**, which switches tiers as your
@@ -90,10 +90,8 @@ safer settings; completed tiers remain available if a later tier fails.
 Leave the GPU free of other demanding work during a scan so its stability and
 FPS-per-watt measurements remain meaningful.
 
-![Auto-UV all-tiers sweep: green Efficiency, blue Balanced, red Performance](docs/assets/auto-uv-scan.png)
-
-Choose **Efficiency**, **Balanced**, **Performance**, or **All tiers**.
-All tiers produces a set for adaptive switching and reuses compatible scan work.
+**Full scan** tests **Efficiency**, **Balanced** and **Performance** in order
+for adaptive switching. It reuses compatible measurements across tiers.
 
 Every tier exposes voltage, clock, memory offset, and power limit in the same
 order. **The defaults suit most GPUs; change them only if you understand GPU
@@ -133,11 +131,13 @@ Heroic wrapper rows and Faugus launch arguments are preserved. Use **Play / Stop
 app or another store client can keep the session active after the game exits:
 [fully exit the launcher too](docs/features/game-library.md#games-that-start-another-launcher).
 
-[Game Library guide](docs/features/game-library.md) · [Steam setup](docs/steam.md)
+[Game Library guide](docs/features/game-library.md) · [Perf Profile](docs/features/game-perf-profile.md)
+· [Steam setup](docs/steam.md)
 · [Lutris setup](docs/features/lutris.md) · [Heroic setup](docs/features/heroic.md)
 · [Faugus setup](docs/features/faugus.md)
 
 Thanks to [@Ernold11](https://github.com/Ernold11) for the shared Game Library,
+[per-game telemetry history](https://github.com/jpietek/PenguinBurner/pull/137),
 the Heroic integration and adaptive tuning improvements. **Which launcher
 should come next?** [Tell us in Discussions](https://github.com/jpietek/PenguinBurner/discussions).
 
@@ -234,9 +234,9 @@ C:\Program Files (x86)\MSI Afterburner
 
 ## LACT Export
 
-Export any saved V/F (and optionally fan) curve as a complete Nvidia LACT config
-from the Profiles view. See
-[profile management](docs/features/profile-management.md#lact-export) for the workflow.
+Choose **Export LACT** beside **Import Afterburner** to export one verified
+NVIDIA profile as `config.yaml`. See [profile management](docs/features/profile-management.md#lact-export)
+for fan settings and how to use the file with LACT.
 
 ## Run At Your Own Risk
 

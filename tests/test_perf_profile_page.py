@@ -47,12 +47,11 @@ CYBERPUNK, TLOU2, TLOU1 = (
 PLATFORM_NOISE = ("This plugin does not support",)
 
 
-@pytest.fixture(scope="module")
-def app():
-    instance = W.QApplication.instance() or W.QApplication([])
-    apply_dark_palette(instance, G)
-    install_theme(instance)
-    return instance
+@pytest.fixture
+def app(isolated_theme):
+    apply_dark_palette(isolated_theme, G)
+    install_theme(isolated_theme)
+    return isolated_theme
 
 
 @pytest.fixture

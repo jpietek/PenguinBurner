@@ -491,8 +491,10 @@ class GameLibraryPanel:
         inner.addWidget(pane_title)
 
         self.list_actions = self.QtWidgets.QHBoxLayout()
-        self.list_actions.setSpacing(6)
-        self.list_actions.addWidget(self.QtWidgets.QLabel("Sort"))
+        self.list_actions.setSpacing(inner.spacing())
+        sort_label = self.QtWidgets.QLabel("Sort")
+        sort_label.setObjectName("libraryFilterLabel")
+        self.list_actions.addWidget(sort_label)
         self.sort_combo = self.QtWidgets.QComboBox()
         self.sort_combo.setObjectName("librarySort")
         for label, key in _SORT_LABELS:
@@ -501,8 +503,7 @@ class GameLibraryPanel:
         self.sort_combo.currentIndexChanged.connect(
             lambda _index: self._on_sort_changed()
         )
-        self.list_actions.addWidget(self.sort_combo)
-        self.list_actions.addStretch(1)
+        self.list_actions.addWidget(self.sort_combo, 1)
         self.all_games_button = self.QtWidgets.QToolButton()
         self.all_games_button.setObjectName("libraryAllGamesButton")
         self.all_games_button.setText("All games")
@@ -1330,47 +1331,28 @@ class GameLibraryPanel:
             return 1.0
 
     def _row_icon(self, game: LibraryGame):
-        """The game's art with its launcher's badge in the corner.
-
-        The maintainer's ask was a small launcher mark per row; drawing it onto
-        the art keeps one icon slot doing both jobs, so a merged list still
-        reads at a glance without a second column of chrome.
-        """
+        """Center the launcher icon when the game has no cover to badge."""
         ratio = self._pixel_ratio()
         canvas = self.QtGui.QPixmap(round(_ART_WIDTH * ratio), round(_ART_HEIGHT * ratio))
         canvas.setDevicePixelRatio(ratio)
         canvas.fill(self.QtCore.Qt.transparent)
+        art = self.QtGui.QPixmap(str(game.art_path)) if game.art_path else self.QtGui.QPixmap()
+        if not art.isNull():
+            art = art.scaled(
+                canvas.size(), self.QtCore.Qt.KeepAspectRatio, self.QtCore.Qt.SmoothTransformation
+            )
+            art.setDevicePixelRatio(ratio)
         painter = self.QtGui.QPainter(canvas)
         painter.setRenderHint(self.QtGui.QPainter.SmoothPixmapTransform)
-        art = None
-        if game.art_path is not None:
-            loaded = self.QtGui.QPixmap(str(game.art_path))
-            if not loaded.isNull():
-                art = loaded.scaled(
-                    round(_ART_WIDTH * ratio),
-                    round(_ART_HEIGHT * ratio),
-                    self.QtCore.Qt.KeepAspectRatio,
-                    self.QtCore.Qt.SmoothTransformation,
-                )
-                art.setDevicePixelRatio(ratio)
-        if art is not None:
-            # Logical coordinates: the painter works in the canvas's DPR.
-            width, height = art.width() / ratio, art.height() / ratio
-            painter.drawPixmap(
-                self.QtCore.QPointF((_ART_WIDTH - width) / 2, (_ART_HEIGHT - height) / 2),
-                art,
+        for pixmap in (art, self._launcher_badge(game.launcher)):
+            if pixmap is None or pixmap.isNull():
+                continue
+            offset = self.QtCore.QPointF(
+                _ART_WIDTH - pixmap.width() / ratio, _ART_HEIGHT - pixmap.height() / ratio
             )
-        badge = self._launcher_badge(game.launcher)
-        if badge is not None:
-            # Bottom-right, and drawn last so it survives whatever art is
-            # underneath. With no art at all it becomes the whole icon.
-            painter.drawPixmap(
-                self.QtCore.QPointF(
-                    _ART_WIDTH - badge.width() / badge.devicePixelRatio(),
-                    _ART_HEIGHT - badge.height() / badge.devicePixelRatio(),
-                ),
-                badge,
-            )
+            if pixmap is art or art.isNull():
+                offset /= 2
+            painter.drawPixmap(offset, pixmap)
         painter.end()
         return self.QtGui.QIcon(canvas)
 
@@ -2420,6 +2402,7 @@ class GameLibraryPanel:
             return state
         self.QtCore.QTimer.singleShot(
             int(remaining * 1000) + 50,
+            self.widget,
             lambda: self._sync_play_button(self._selected_game()),
         )
         return "launching"

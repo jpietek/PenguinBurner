@@ -7,10 +7,13 @@ RX 6600 XT global scans test every selected voltage step with OpenCL and Q2RTX, 
 For a modest RX 6600 XT clock increase, use **Performance** with a maximum core ceiling increase of 75 MHz or run `pburn-cli --amd-auto-uv --amd-profile performance --amd-core-boost-mhz 75` if the card has that much headroom. The scan aims for at least 25 mV lower measured voltage and 0.5% higher sustained core frequency than the zero-offset run. FPS must match or beat both the zero-offset and voltage-only runs. The scan keeps the voltage-only result when no higher ceiling qualifies. The offline HTML report beside `amd-scan-*.log` shows the measurements, clock trials and five-point coverage. The calibration stage uses the original core ceiling.
 
 Auto-UV tests your GPU with Q2RTX and CUDA, finds stable voltage/frequency
-settings, and saves verified profiles. Choose one tier or **All tiers** for
-an Efficiency, Balanced, and Performance set.
+settings, and saves verified profiles. **Full scan** tests Efficiency,
+Balanced and Performance in order. **Selected profile** tests one tier.
 
 ![Auto-UV candidate sweep](../assets/auto-uv-scan.png)
+
+Select a row to inspect its curve. Efficiency stays green, Balanced blue and
+Performance orange. Verified curves stay solid as you compare runs.
 
 > GPU tuning can crash the driver or freeze the system. Auto-UV records
 > interrupted probes so later scans avoid the same voltage/clock region.
@@ -18,9 +21,12 @@ an Efficiency, Balanced, and Performance set.
 ## Run a scan
 
 1. Close games and other demanding GPU workloads.
-2. Click **Setup Auto Undervolt**, select the NVIDIA GPU and tier, then start.
-3. Review the live curve, measurements, and log. The GUI applies the verified
-   result when the scan finishes.
+2. Click **Setup Auto Undervolt**, select the NVIDIA GPU and scan scope,
+   then start. For **Selected profile**, choose the tier to test.
+3. Watch the measurements and log. When prompted, review the passing
+   candidates, choose a verification duration and confirm your choice.
+   The scan estimate excludes this final verification time.
+4. The GUI applies the verified result when the scan finishes.
 
 The GUI offers to install the root hardware service once. Scans then run as
 your regular user, with GPU writes handled by `penguin-burnerd`.
@@ -28,7 +34,7 @@ your regular user, with GPU writes handled by `penguin-burnerd`.
 From the CLI:
 
 ```bash
-pburn-cli --auto-uv-voltage-scan --auto-uv-mode adaptive  # All tiers
+pburn-cli --auto-uv-voltage-scan --auto-uv-mode adaptive  # Full scan
 pburn-cli --auto-uv-voltage-scan --auto-uv-mode efficiency
 ```
 
@@ -99,15 +105,16 @@ compares curve shapes before and after smoothing.
 | Balanced | Balance measured performance and power savings. |
 | Performance | Undervolt, then raise voltage and clock toward the Auto-OC targets. |
 
-Two tiers can legitimately select the same point. All tiers reuses scan work
+Two tiers can legitimately select the same point. A full scan reuses scan work
 only when power, memory, curve shape, and measurement evidence are compatible.
 
 ## Custom tier targets
 
-![Auto-UV setup with Advanced controls for every tier](../assets/auto-uv-setup.png)
+![Auto-UV setup with the Performance controls selected](../assets/auto-uv-setup.png)
 
-Every tier has the same controls: **voltage target (mV), core clock target
-(MHz), memory offset (MHz), and power limit (W)**.
+Select a preset to see its **voltage target (mV), core clock target (MHz),
+memory offset (MHz), and power limit (W)**. On smaller screens, scroll
+through the settings. **Start Auto Undervolt** and **Cancel** stay in view.
 
 **Defaults suit most GPUs. Change them only if you understand voltage/frequency
 tuning and the risk of instability.** Allowed clock ranges use the GPU table's
@@ -149,7 +156,7 @@ voltage, FPS, power, temperature, fan speed, and FPS/W.
 ## Stop, choose, or resume
 
 During an interactive single-tier voltage sweep, stopping can offer passing
-candidates for final verification. Stopping All tiers, a clock search, or final
+candidates for final verification. Stopping a full scan, a clock search, or final
 verification ends that operation. See [recovery details](auto-uv-recovery.md)
 for crash recovery, saved checkpoints, and deliberate resets.
 

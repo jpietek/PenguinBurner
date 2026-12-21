@@ -19,7 +19,7 @@ import ui.shell_window as shell
 from cli import runtime_config_file
 from ui.design.tokens import AppearanceSettings, resolve_colors
 from ui.features.overlay.overlay_page import OverlayPage
-from ui.features.profiles.profile_model import GpuTarget, Target
+from ui.features.profiles.profile_model import GpuTarget, LactExport, Target
 from ui.features.profiles.profiles_page import ProfilesPage
 from ui.features.tuning.auto_uv_page import AutoUvPage
 
@@ -203,13 +203,42 @@ def test_status_band_shows_only_what_a_page_reports(window):
     assert not window.status_band.isVisible()
 
 
+def test_appearance_preview_is_local_and_keeps_actions_in_view(isolated_theme, config):
+    before = config.read_bytes()
+    dialog = shell.AppearanceDialog(AppearanceSettings(theme="dark"))
+    applied = []
+    dialog.applied.connect(applied.append)
+    dialog.resize(640, 380)
+    dialog.show()
+    isolated_theme.processEvents()
+    initial = dialog.sample.grab().toImage()
+    dialog.theme.buttons["light"].click()
+    isolated_theme.processEvents()
+    assert dialog.sample.grab().toImage() != initial
+    assert dialog.settings.theme == "light"
+    assert not any(w.focusPolicy() for w in dialog.sample.findChildren(W.QCheckBox))
+    form = dialog.findChild(W.QScrollArea)
+    buttons = dialog.findChild(W.QDialogButtonBox)
+    assert form is not None and buttons is not None
+    assert form.verticalScrollBar().maximum() > 0
+    assert form.geometry().bottom() < buttons.geometry().top()
+    assert dialog.rect().contains(buttons.geometry())
+    buttons.button(W.QDialogButtonBox.StandardButton.Cancel).click()
+    assert not dialog.isVisible() and applied == []
+    assert config.read_bytes() == before
+
+
 def test_apply_appearance_saves_and_rebuilds_on_the_same_tab(window, config):
     window.show()
     window.tabs.setCurrentIndex(2)
-    window.apply_appearance(AppearanceSettings(theme="light", accent="violet"))
+    window.show_appearance()
+    dialog = window.appearance_dialog
+    dialog.theme.buttons["light"].click()
+    dialog.accent.swatches["violet"].click()
+    dialog.apply_button.click()
     QTest.qWait(20)
     rebuilt = shell.CURRENT["window"]
-    assert rebuilt is not window
+    assert rebuilt is not None and rebuilt is not window
     assert rebuilt.tabs.currentIndex() == 2
     assert design.COL["accent"] == resolve_colors("light", "violet")["accent"]
     assert tomllib.loads(config.read_text())["ui"]["appearance_accent"] == "violet"
@@ -314,9 +343,9 @@ def test_scan_and_profiles_lock_each_other(window):
     scan.busy_changed.emit(False)
     assert not tab.page.busy()
     tab.page.status_changed.emit({"running": "Applying", "busy": True})
-    assert scan.other_busy
+    assert scan.other_busy and not scan.export_button.isEnabled()
     tab.page.status_changed.emit({"running": "Idle"})
-    assert not scan.other_busy
+    assert not scan.other_busy and scan.export_button.isEnabled()
 
 
 @pytest.mark.parametrize("silent_fan", [False, True])
@@ -403,6 +432,7 @@ def test_one_import_afterburner_action_lands_on_profiles(window, monkeypatch):
         if isinstance(layout.itemAt(i).widget(), W.QPushButton)
     ]
     assert texts.count("Import Afterburner") == 1
+    assert texts[texts.index("Import Afterburner") + 1] == "Export LACT"
     page = window.profiles_tab.page
     chosen = []
     monkeypatch.setattr(page.dialogs, "afterburner_entry", chosen.append)
@@ -410,6 +440,59 @@ def test_one_import_afterburner_action_lands_on_profiles(window, monkeypatch):
     window.auto_uv_page.import_button.click()
     assert chosen == [page] and window.tabs.currentIndex() == 1
     assert window.status_sources["profiles"] == page.status()
+
+
+def test_header_lact_exports_one_verified_profile_without_changing_selection(
+    window, offline_profiles, monkeypatch, tmp_path,
+):
+    page = window.profiles_tab.page
+    profiles = [
+        {"profile_id": pid, "final_verified": pid != "draft"}
+        for pid in ("perf", "eff", "draft")
+    ]
+    monkeypatch.setattr(offline_profiles, "read_auto_uv_profile_summaries", lambda: profiles)
+    page.source.refresh()
+    page.reload()
+    page.select_profiles(["eff"])
+    window.tabs.setCurrentIndex(shell.LIBRARY_TAB)
+    monkeypatch.setattr(page.source, "lact_directories", lambda: [str(tmp_path)])
+    writes = []
+
+    def export(pid, directory, *, include_fan_curve):
+        writes.append((pid, directory, include_fan_curve))
+        return LactExport(path=str(tmp_path / "config.yaml"))
+
+    def choose(dialog):
+        picker, folder = dialog.findChildren(W.QComboBox)
+        assert not picker.isEditable() and picker.currentData() == "eff"
+        assert {picker.itemData(i) for i in range(picker.count())} == {"perf", "eff"}
+        picker.setCurrentIndex(picker.findData("perf"))
+        button = next(b for b in dialog.findChildren(W.QPushButton) if b.text() == "Export")
+        folder.setEditText("  ")
+        assert not button.isEnabled()
+        folder.setEditText(str(tmp_path))
+        assert button.isEnabled()
+        return result
+
+    monkeypatch.setattr(page.source, "export_lact", export)
+    monkeypatch.setattr(page.dialogs, "lact_result", lambda *args: None)
+    monkeypatch.setattr(W.QDialog, "exec", choose)
+    action = window.auto_uv_page.export_button
+    result = W.QDialog.DialogCode.Rejected
+    action.click()
+    assert not writes
+    result = W.QDialog.DialogCode.Accepted
+    action.click()
+    assert writes == [("perf", str(tmp_path), page.silent_fan)]
+    assert page.selected_ids() == ["eff"] and window.tabs.currentIndex() == shell.LIBRARY_TAB
+
+
+def test_lact_requires_a_verified_profile(window, monkeypatch):
+    page = window.profiles_tab.page
+    messages = []
+    monkeypatch.setattr(page.dialogs, "info", lambda _, title, text: messages.append(text))
+    window.auto_uv_page.export_button.click()
+    assert messages == ["Verify a saved profile in Profiles before exporting."]
 
 
 def test_running_tier_label_follows_what_runs():

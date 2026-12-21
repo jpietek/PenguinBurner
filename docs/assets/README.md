@@ -28,16 +28,16 @@ These show Lutris, Heroic and Faugus settings respectively. The README and
 Game Library guide use the Faugus image. Games and artwork depend on the host;
 choose another installed title if necessary.
 
-Refresh setup, curve editors and Afterburner import using fixed examples:
+Refresh Auto UV, Profiles, curve editors and Afterburner import using fixed examples.
 
 ```bash
 python scripts/render-auto-uv-setup.py
 python scripts/render-doc-dialogs.py
 ```
 
-The real dialogs are captured and cancelled; nothing is saved or applied.
-Example curves illustrate the interface, not recommended settings or new
-hardware measurements.
+The first script replays part of the RTX 3080 test fixture in the main window
+and captures the setup dialog. The second uses sample profiles and curves.
+Neither script runs a scan, saves profiles or applies GPU settings.
 
 Run from the repository root with PySide6 and Noto Sans installed. Captures use
 offscreen Qt windows. The library renderer defaults to the first Lutris game

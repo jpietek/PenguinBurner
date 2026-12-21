@@ -73,10 +73,10 @@ buttery game.
 
 ## How the data is stored
 
-Recording runs while the game's per-game PenguinBurner profile is active (a
-wrapped game whose mode is not *Default*), because that is when the daemon
-watches the game. A game launched unwrapped or in *Default* mode records
-nothing. The daemon writes one ring file per running session under
+Recording runs while the daemon manages a wrapped game's profile with
+**Capture telemetry** enabled. To follow a session live in Game Library,
+choose **Adaptive**, **Efficiency**, **Balanced** or **Performance**.
+The daemon writes one ring file per running session under
 `/run/penguin-burner/frame-history/` (about 0.3–0.5 MB) and, when the game
 exits, archives the window trimmed to
 `/var/lib/penguin-burner/frame-history/<game>.ring` — typically well under

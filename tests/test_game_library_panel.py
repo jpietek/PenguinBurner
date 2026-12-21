@@ -496,26 +496,33 @@ def test_the_telemetry_switch_writes_through_the_owning_launcher(qapp) -> None:
     assert ("set_game_telemetry", "27", False) in lutris.manager.calls
 
 
-def test_every_row_carries_its_launcher_badge(qapp) -> None:
-    """The maintainer's ask: a small mark saying which launcher a game is from.
+def test_launcher_badges_are_centered_without_art_and_in_the_corner_with_art(qapp, tmp_path):
+    from dataclasses import replace
 
-    Checked by looking at the pixels the badge is drawn into, not merely at
-    whether an icon exists: the composed icon is a canvas either way, and an
-    empty one is still a perfectly valid non-null icon.
-    """
     panel = _panel(qapp, _steam_and_lutris())
     panel.ensure_scanned()
+    art = panel.QtGui.QPixmap(36, 48)
+    art.fill(panel.QtCore.Qt.GlobalColor.transparent)
+    path = tmp_path / "cover.png"
+    assert art.save(str(path))
 
-    for index in range(panel.game_list.count()):
+    def painted(icon, x, y):
+        image = icon.pixmap(panel.QtCore.QSize(36, 48), 1.0).toImage()
+        return any(
+            image.pixelColor(i, j).alpha()
+            for i in range(x, x + 8)
+            for j in range(y, y + 8)
+        )
+
+    assert panel.game_list.count() == 2
+    for index, game in enumerate(panel._games):
         icon = panel.game_list.item(index).icon()
-        assert not icon.isNull()
-        image = icon.pixmap(36, 48).toImage()
-        corner = [
-            image.pixelColor(image.width() - 1 - x, image.height() - 1 - y).alpha()
-            for x in range(6)
-            for y in range(6)
-        ]
-        assert any(corner), "no badge was drawn into the corner of the art"
+        assert painted(icon, 14, 20)
+        assert not painted(icon, 28, 40)
+        badged = panel._row_icon(replace(game, art_path=path))
+        assert painted(badged, 26, 38)
+        assert not painted(badged, 14, 20)
+    panel.widget.close()
 
 
 def test_scanning_the_library_writes_nothing(qapp) -> None:
@@ -1821,6 +1828,24 @@ def test_an_exit_right_after_play_returns_to_play_after_settling(qapp, monkeypat
     panel._select_key("steam:620")
     assert panel.play_button.text() == "Play"
     panel.widget.close()
+
+
+def test_pending_play_refresh_does_not_outlive_the_panel(qapp, qtbot, monkeypatch, dispose_window):
+    import ui.components.game_library_panel as panel_module
+
+    monkeypatch.setattr(panel_module, "_LAUNCH_SETTLE_S", 0.01)
+    panel = _panel(qapp, _launchable_pair())
+    panel.ensure_scanned()
+    panel._select_key("steam:620")
+    _session_snapshot(panel, [], sequence=0)
+    panel._play_stop_clicked()
+    _session_snapshot(panel, [{"app_id": "steam:620", "wrapped": True, "phase": "running"}])
+    assert panel.play_button.text() == "Starting…"
+    refreshes = []
+    monkeypatch.setattr(panel, "_sync_play_button", refreshes.append)
+    dispose_window(panel.widget)
+    qtbot.wait(100)
+    assert not refreshes
 
 
 def test_a_wrapped_game_that_keeps_running_shows_stop_once_settled(qapp, monkeypatch):

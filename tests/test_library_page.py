@@ -211,6 +211,31 @@ def test_page_lists_real_sources_and_filters(qapp, tab):
     )
 
 
+def test_game_list_uses_even_borderless_rows_across_selection_and_filtering(qapp, tab):
+    from PySide6.QtGui import QImage
+
+    panel = tab.library.panel
+    games = panel.game_list
+    assert games.frameWidth() == 0 and games.alternatingRowColors()
+    tools = (panel.sort_combo, panel.filters_button, panel.all_games_button)
+    assert len({(w.y(), w.height()) for w in tools}) == 1
+    for query in ("", "portal"):
+        panel.search.setText(query)
+        qapp.processEvents()
+        rows = [games.item(i) for i in range(games.count()) if not games.item(i).isHidden()]
+        games.setCurrentItem(rows[-1])
+        # Sample in logical pixels even on fractionally scaled displays.
+        viewport = games.viewport()
+        image = QImage(viewport.size(), QImage.Format.Format_RGB32)
+        viewport.render(image)
+        bounds = [games.visualItemRect(item) for item in rows]
+        assert len(bounds) >= 2 and len({rect.height() for rect in bounds}) == 1
+        fills = [image.pixelColor(5, r.center().y()) for r in bounds]
+        assert fills[0] != fills[1]
+        for rect, fill in zip(bounds, fills, strict=True):
+            assert image.pixelColor(rect.center().x(), rect.bottom()) == fill
+
+
 def test_selection_signal_carries_the_library_game(qapp, tab):
     seen = []
     tab.library.selected_game_changed.connect(seen.append)

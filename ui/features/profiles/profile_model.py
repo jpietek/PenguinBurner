@@ -410,11 +410,6 @@ def transfer_rate_text(stored_offset: int) -> str:
     return f"= {int(stored_offset):+d} MT/s transfer rate"
 
 
-def memory_clock_mhz(profile: dict) -> int | None:
-    stored = editable_memory_offset_from_profile(profile)
-    return None if stored is None else stored // 2
-
-
 # ---------------------------------------------------------------------------
 # Per-profile action rules
 # ---------------------------------------------------------------------------
@@ -495,7 +490,7 @@ def action_reasons(
 
 
 def verification_label(profile: dict) -> tuple[str, str]:
-    """(text, tone) for the detail card's status pill."""
+    """Status text and tone for the selected profile."""
     if str(profile.get("verification_status") or "") == "imported":
         return "Imported", "accent"
     if is_applicable(profile):

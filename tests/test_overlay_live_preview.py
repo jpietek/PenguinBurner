@@ -79,21 +79,13 @@ def test_an_installed_layer_needs_no_loader_path(tmp_path) -> None:
 
 
 def test_the_button_reports_a_missing_program_without_starting_anything(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, qapp
 ) -> None:
-    import os
-
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    import pytest
-
-    pytest.importorskip("PySide6")
     from PySide6 import QtCore, QtWidgets
 
     from ui.components import overlay_config
     from ui.components.overlay_config import LIVE_PREVIEW_START, OverlayConfigPanel
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
     panel = OverlayConfigPanel(
         QtCore=QtCore, QtWidgets=QtWidgets, config_path=tmp_path / "overlay.toml"
     )

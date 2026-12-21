@@ -126,6 +126,7 @@ def test_setup_scan_targets_selected_card_and_stops_gracefully(
     assert "2550 MHz" in dialog.plan.text() and "1043 driver MHz" in dialog.plan.text()
     dialog.start_button.click()
     assert page.busy() and not page.setup_button.isEnabled()
+    assert not page.import_button.isEnabled() and not page.export_button.isEnabled()
     assert not dialog.nvidia_button.isEnabled()
     try:
         qtbot.waitUntil(
@@ -170,6 +171,7 @@ def test_setup_scan_targets_selected_card_and_stops_gracefully(
             dialog.process.wait(timeout=5)
             dialog.poll()
     assert page.setup_button.isEnabled()
+    assert page.import_button.isEnabled() and page.export_button.isEnabled()
     dialog.close_button.click()
     assert page.radeon_dialog is None
 
