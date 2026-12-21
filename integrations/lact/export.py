@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from grp import getgrnam
 from pathlib import Path
 from typing import Any, cast
 
@@ -35,6 +36,17 @@ LACT_NO_SILENT_FAN_CURVE = (
 
 LACT_NVIDIA_DEFAULT_MAX_VF_OFFSET_MHZ = 1000
 LACT_CONFIG_FILENAME = "config.yaml"
+
+
+def _lact_admin_group() -> str | None:
+    # LACT only chooses a default group when creating its own configuration.
+    for name in ("wheel", "sudo"):
+        try:
+            getgrnam(name)
+        except KeyError:
+            continue
+        return name
+    return None
 
 
 def _read_json(path: Path) -> dict:
@@ -157,28 +169,36 @@ def _vf_curve_yaml_from_points(
             raise LactExportError(f"invalid V/F point: {raw!r}") from exc
         if not 0 <= index <= 255:
             raise LactExportError(f"V/F point index is outside LACT range: {index}")
+        # LACT v7 applies the same signed per-point offsets as burnerd.
+        offset_mhz = _optional_int(raw.get("new_offset_mhz"))
         base_mhz = _optional_int(raw.get("base_mhz"))
-        if base_mhz is not None:
-            offset_mhz = int(target_mhz) - int(base_mhz)
-            if max_offset is not None and offset_mhz > max_offset:
-                target_mhz = int(base_mhz) + int(max_offset)
-                clamped_offsets.append(
-                    f"index={index} voltage={voltage_mv}mV "
-                    f"offset={offset_mhz:+d}->{int(max_offset):+d}MHz"
-                )
-        if target_mhz < 0:
-            clamped_negative.append(
-                f"index={index} voltage={voltage_mv}mV clockspeed={target_mhz}->0MHz"
+        if offset_mhz is None:
+            if base_mhz is None:
+                raise LactExportError(f"V/F point {index} needs a base clock or offset")
+            offset_mhz = target_mhz - base_mhz
+        if base_mhz is None:
+            base_mhz = target_mhz - offset_mhz
+        if base_mhz < 0:
+            raise LactExportError(f"V/F point {index} has a negative base clock")
+        if max_offset is not None and offset_mhz > max_offset:
+            clamped_offsets.append(
+                f"index={index} voltage={voltage_mv}mV "
+                f"offset={offset_mhz:+d}->{max_offset:+d}MHz"
             )
-            target_mhz = 0
-        points.append((index, voltage_mv, target_mhz))
+            offset_mhz = max_offset
+        if base_mhz + offset_mhz < 0:
+            clamped_negative.append(
+                f"index={index} voltage={voltage_mv}mV clockspeed={base_mhz + offset_mhz}->0MHz"
+            )
+            offset_mhz = -base_mhz
+        points.append((index, voltage_mv, offset_mhz))
 
-    lines = ["    gpu_vf_curve:"]
-    for index, voltage_mv, target_mhz in sorted(points):
+    lines = ["    nvidia_gpu_vf_curve:"]
+    for index, voltage_mv, offset_mhz in sorted(points):
         lines.extend(
             [
                 f"      {index}:",
-                f"        clockspeed: {target_mhz}",
+                f"        clockspeed_offset: {offset_mhz}",
                 f"        voltage: {voltage_mv}",
             ]
         )
@@ -213,7 +233,7 @@ def build_lact_nvidia_config_from_plan(
 ) -> tuple[str, list[str]]:
     gpu_id = str(gpu_id).strip()
     if not gpu_id:
-        raise LactExportError("LACT GPU id is required; use `lact cli list-gpus`")
+        raise LactExportError("LACT GPU id is required. Run `lact cli list` to find it.")
 
     fan_lines, warnings = _fan_config_yaml(fan_config if include_fan_curve else None)
     if include_vf_curve:
@@ -224,6 +244,12 @@ def build_lact_nvidia_config_from_plan(
         warnings.extend(vf_warnings)
     else:
         vf_lines = []
+    admin_group = _lact_admin_group()
+    if admin_group is None:
+        warnings.append(
+            "Neither wheel nor sudo exists. Set daemon.admin_group to your LACT "
+            "administrator group before installing this file."
+        )
     generated_at = datetime.now().astimezone().isoformat()
 
     lines = [
@@ -232,9 +258,11 @@ def build_lact_nvidia_config_from_plan(
         f"# Source: {source_label}",
         f"# Source V/F curve: {source_vf}",
         f"# Source fan curve: {source_fan or 'none'}",
-        "# Apply deliberately, for example: sudo install -m 0644 lact-config.yaml /etc/lact/config.yaml",
+        "# Review the GPU ID and admin_group before replacing /etc/lact/config.yaml.",
+        "version: 7",
         "daemon:",
         "  log_level: info",
+        f"  admin_group: {admin_group or 'null'}",
         "  disable_nvapi: false",
         "apply_settings_timer: 5",
         "gpus:",

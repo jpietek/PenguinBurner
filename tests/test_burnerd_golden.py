@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import pytest
+from daemon_process import wait_for_daemon_socket
 
 from runtime.daemon_client import (
     apply_runtime_spec,
@@ -56,7 +57,6 @@ from runtime.daemon_client import (
     start_game_runtime_spec,
     stop_runtime_profile,
 )
-
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -122,26 +122,6 @@ class DaemonHandle:
 
     def stop_request_file(self) -> Path:
         return self.home / ".config" / "PenguinBurner" / "auto-uv-stop-requested"
-
-
-def _wait_for_socket(handle: DaemonHandle) -> None:
-    for _ in range(250):
-        if handle.socket_path.exists():
-            return
-        if handle.proc.poll() is not None:
-            log_text = _read_log(handle)
-            raise AssertionError(
-                f"daemon exited early (rc={handle.proc.returncode}):\n{log_text}"
-            )
-        time.sleep(0.02)
-    raise AssertionError(f"socket was not created: {handle.socket_path}")
-
-
-def _read_log(handle: DaemonHandle) -> str:
-    try:
-        return Path(handle.log.name).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return "<no log>"
 
 
 def _terminate(handle: DaemonHandle) -> None:
@@ -218,7 +198,7 @@ def make_daemon(tmp_path, write_desktop_rtd3_tree):
         )
         handle = DaemonHandle(proc, socket_path, home, state_file, log)
         handles.append(handle)
-        _wait_for_socket(handle)
+        wait_for_daemon_socket(proc, socket_path, Path(log.name))
         return handle
 
     yield _make
