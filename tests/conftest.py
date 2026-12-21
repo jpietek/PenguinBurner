@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import os
 import site
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -120,6 +123,24 @@ def native_launcher_installed(monkeypatch):
         installation, "host_command_path", lambda name: f"/usr/bin/{name}"
     )
     installation.native_command.cache_clear()
+
+
+@pytest.fixture
+def qapp(qapp):
+    """Keep pytest-qt's application, but retire each test's windows.
+
+    Closing a panel can leave it alive via connected callbacks. A later
+    application-wide restyle then walks thousands of stale child widgets.
+    """
+    from PySide6 import QtCore as C
+    from shiboken6 import ownedByPython
+
+    existing = set(qapp.topLevelWidgets())
+    yield qapp
+    for window in qapp.topLevelWidgets():
+        if window not in existing and ownedByPython(window):
+            window.deleteLater()
+    qapp.sendPostedEvents(None, C.QEvent.Type.DeferredDelete)
 
 
 def _dispose_window(window) -> None:

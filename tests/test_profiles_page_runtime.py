@@ -422,17 +422,21 @@ def make_page(source, gpu_index=None):
 def test_page_apply_on_startup_and_restore_defaults(source, backend):
     page = make_page(source)
     page.select_profiles(["bal"])
-    page.set_apply_on_startup(True)
+    page.detail.startup_switch.click()
     assert ("persist_on_startup", True) in backend.calls
-    page.apply_profile("bal")
+    assert not backend.boot and not source.runner.started
+    # The command runner immediately reads the daemon's new boot entry.
+    backend.boot[GPU_A] = {"selector": "bal"}
+    page.detail.primary_button.click()
+    assert page.detail.startup_switch.isChecked()
     assert applied_intent(source.runner.started[-1][2])["persist_on_startup"] is True
     # Unticking clears the GPU's boot entry through the daemon.
-    page.set_apply_on_startup(False)
+    page.detail.startup_switch.click()
     assert ("clear_boot", GPU_A) in backend.calls
-    page.apply_profile("bal")
+    page.detail.primary_button.click()
     assert applied_intent(source.runner.started[-1][2])["persist_on_startup"] is False
     # Restore defaults saves stock for boot even with the box unticked.
-    page.restore_defaults()
+    page.restore_button.trigger()
     intent = applied_intent(source.runner.started[-1][2])
     assert intent["profile_selector"] == STOCK_PROFILE_SELECTOR and intent["persist_on_startup"]
 
@@ -442,7 +446,11 @@ def test_page_shows_the_daemons_boot_entry(source, backend):
     source.refresh()
     page = make_page(source)
     assert page.startup_checked()
-    assert page.table.pills("perf") == ["At startup"]
+    row = page.table.row_of("perf")
+    item = page.table.item(row, model.PROFILE)
+    assert item is not None and "At startup" in item.toolTip()
+    assert "Perf" in page.detail.startup_switch.toolTip()
+    assert page.detail.startup_switch.isChecked() and backend.calls == []
     assert page.status()["running"] == "Autostart profile: Perf"
 
 
@@ -451,7 +459,8 @@ def test_page_delete_of_the_running_profile_restores_stock(source, backend, monk
     backend.running = {"selector": "bal", "gpu_uuid": GPU_A}
     source.refresh()
     page = make_page(source)
-    page.delete_selected(["bal"])
+    page.select_profiles(["bal"])
+    page.delete_button.trigger()
     assert "restore stock now and at boot" in page.dialogs.calls[-1][2]
     for _ in range(5):
         qapp.processEvents()
@@ -459,8 +468,18 @@ def test_page_delete_of_the_running_profile_restores_stock(source, backend, monk
 
 
 def test_page_multi_gpu_target_is_saved_and_preferred(source, backend):
+    page = make_page(source)
+    assert page.target_bar.isHidden()
+    assert "RTX 5080" in page.count_label.text()
     backend.gpus.append(GpuChoice(index=1, name="RTX 4070", uuid=GPU_B))
     source.refresh()
+    page.reload()
+    assert page.target_bar.isVisibleTo(page)
+    page.set_busy(True)
+    assert not page.target_combo.isEnabled()
+    page.set_busy(False)
+    assert page.target_combo.isEnabled()
+    assert backend.calls == []
     page = make_page(source)
     assert not page.target.chosen, "two GPUs: choose one first"
     page.set_target_gpu(1)
@@ -601,15 +620,89 @@ def test_real_verify_dialog_offers_one_to_sixty_minutes(qapp):
     assert seen == {"minimum": 1, "maximum": 60, "suffix": " min"}
 
 
+def test_profile_previews_follow_selection_without_writes(source, backend, monkeypatch, qapp):
+    plan = [{"voltage_mv": 900, "base_mhz": 2450, "target_mhz": 2600}]
+    fan = [(40, 20), (75, 70)]
+    monkeypatch.setattr(source, "curve_plan", lambda pid: plan if pid == "bal" else [])
+    monkeypatch.setattr(source, "fan_curve", lambda pid: fan)
+    page = make_page(source)
+    page.resize(916, 447)
+    page.show()
+    page.select_profiles(["bal"])
+    qapp.processEvents()
+    detail, table = page.detail, page.table
+    curves = detail.curves
+    assert curves.vf.isVisible() and curves.fan.isVisible()
+    assert curves.data.stock == ((900, 2450),)
+    assert curves.data.saved == (curves.data.target,) == ((900, 2600),)
+    assert curves.data.fan == tuple(fan)
+    scroll = page.findChild(W.QScrollArea, "profilesScroll")
+    assert scroll is not None and scroll.verticalScrollBar().maximum() == 0
+    assert detail.toolbar.widgetForAction(detail.restore_action).isVisible()
+    assert detail.primary_button.visibleRegion().boundingRect() == detail.primary_button.rect()
+    before = table.height()
+    detail.show_curves.click()
+    qapp.processEvents()
+    assert not curves.isVisible() and table.height() > before
+    row = table.item(table.row_of("perf"), model.PROFILE)
+    assert row is not None
+    QTest.mouseClick(table.viewport(), C.Qt.MouseButton.LeftButton, pos=table.visualItemRect(row).center())
+    assert page.lead_id() == "perf" and not curves.isVisible()
+    detail.show_curves.click()
+    assert not curves.vf.isVisible() and curves.fan.isVisible()
+    assert not detail.edit_vf.isEnabled() and detail.edit_fan.isVisible()
+    page.select_profiles(["bal", "perf"])
+    assert not curves.isVisible() and not detail.primary_button.isVisible()
+    assert page.delete_button.isEnabled() and not detail.more_button.isEnabled()
+    source.changed()
+    assert backend.calls == [] and source.runner.started == []
+    page.close()
+
+
+def test_toolbar_and_apply_follow_current_profile(source, backend, monkeypatch):
+    plan = [{"voltage_mv": 900, "base_mhz": 2450, "target_mhz": 2600}]
+    fan = [(40, 20), (75, 70)]
+    monkeypatch.setattr(source, "curve_plan", lambda pid: plan)
+    monkeypatch.setattr(source, "base_curve_points", lambda pid: [(900, 2450)])
+    monkeypatch.setattr(source, "fan_curve", lambda pid: fan)
+    monkeypatch.setattr(source, "fan_runtime_ready", lambda pid: True)
+    page = make_page(source)
+    page.select_profiles(["perf"])
+    edits, checks = [], []
+    monkeypatch.setattr(page.editors, "open_vf", lambda parent, **kw: edits.append(kw["anchor"]))
+    monkeypatch.setattr(page.editors, "open_fan", lambda parent, **kw: edits.append(kw["curve_points"]))
+    monkeypatch.setattr(page.dialogs, "verify_minutes", lambda parent, label: 7)
+    page.verify_requested.connect(lambda pid, label, row, minutes: checks.append((pid, row["points"], minutes)))
+    detail = page.detail
+    detail.edit_vf.trigger()
+    detail.edit_fan.trigger()
+    detail.verify.trigger()
+    assert edits == [(900, 2600), fan]
+    assert checks == [("perf", [(900, 2600)], 7)]
+    assert not source.runner.started
+    detail.silent_switch.click()
+    assert backend.calls == [("silent_fan_config", True)]
+    detail.primary_button.click()
+    intent = applied_intent(source.runner.started[-1][2])
+    assert intent["silent_fan_curve"] and intent["profile_selector"] == "perf"
+    page.set_busy(True)
+    for control in (page.restore_button, page.delete_button, detail.verify, detail.primary_button,
+                    detail.silent_switch, detail.startup_switch):
+        assert not control.isEnabled()
+    page.close()
+
+
 def test_sorting_and_selection_survive_refresh(source, backend, qapp):
     backend.profiles = [summary("a", avg_fps=90), summary("b", avg_fps=70), summary("c", avg_fps=None)]
     source.refresh()
     page = make_page(source)
     page.show()
     header = page.table.horizontalHeader()
+    assert header.defaultAlignment() & C.Qt.AlignmentFlag.AlignLeft
     x = header.sectionViewportPosition(model.FPS) + header.sectionSize(model.FPS) // 2
     for expected in (["b", "a", "c"], ["a", "b", "c"]):
         QTest.mouseClick(header.viewport(), C.Qt.MouseButton.LeftButton, pos=C.QPoint(x, 10))
+        assert header.sortIndicatorSection() == model.FPS
         assert page.table.row_ids() == expected
     page.select_profiles(["a", "b"])
     source.changed()
@@ -619,7 +712,7 @@ def test_sorting_and_selection_survive_refresh(source, backend, qapp):
     page.close()
 
 
-def test_page_empty_and_unverified_states(source, backend):
+def test_page_empty_and_unverified_states(source, backend, monkeypatch):
     backend.profiles = []
     source.refresh()
     page = make_page(source)
@@ -628,5 +721,21 @@ def test_page_empty_and_unverified_states(source, backend):
     source.refresh()
     page.reload()
     assert page.detail.state.primary_action == "verify"
+    assert not page.detail.show_curves.isVisibleTo(page)
+    assert not page.detail.verify.isVisible()
+    assert page.detail.primary_button.text() == "Verify…"
+    checks = []
+    monkeypatch.setattr(page.dialogs, "verify_minutes", lambda parent, label: 5)
+    monkeypatch.setattr(source, "base_curve_points", lambda pid: [])
+    page.verify_requested.connect(lambda pid, *_: checks.append(pid))
+    page.set_busy(True)
+    page.detail.primary_button.click()
+    assert checks == []
+    page.set_busy(False)
+    page.detail.primary_button.click()
+    assert checks == ["edited"] and not source.runner.started
+    page._saved_copy("edited", "Saved an edited copy.")
+    assert "Saved an edited copy." in page.detail.notice.text()
+    assert "must be verified" in page.detail.notice.text()
     assert not page.menu_state(["edited"])["apply"]
     page.close()

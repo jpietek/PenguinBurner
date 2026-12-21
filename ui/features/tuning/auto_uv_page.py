@@ -198,6 +198,7 @@ class AutoUvPage(AutoUvView):
       show_scan()                 bring this tab forward (scan or verify starts)
       show_profiles()             a scan finished with a saved profile
       import_requested()          header Import Afterburner
+      export_requested()          header Export LACT
       status_changed(dict|None)   window status, source "scan"
       progress_changed(str|None, int, str)  header progress
       busy_changed(bool)          scan or verification running (lock Profiles)
@@ -233,7 +234,8 @@ class AutoUvPage(AutoUvView):
         self.last_busy: bool | None = None
         self.stop_button.setIcon(glyph_icon("stop", "loss"))
         self.import_button.setIcon(glyph_icon("import", "secondary"))
-        for action in (self.setup_button, self.stop_button, self.import_button):
+        self.export_button.setIcon(glyph_icon("export", "secondary"))
+        for action in self.header_actions:
             action.setIconSize(C.QSize(16, 16))
         self.stop_visibility = VisibleWhileEnabled(self.stop_button)
         self.engine.page = self
@@ -255,7 +257,7 @@ class AutoUvPage(AutoUvView):
 
     def attach_to_shell(self, shell) -> None:
         """Header actions, window status, header progress and tab switches."""
-        for action in (self.setup_button, self.stop_button, self.import_button):
+        for action in self.header_actions:
             shell.add_header_action(action)
         self.status_changed.connect(lambda status: shell.set_global_status(status, "scan"))
         self.progress_changed.connect(shell.set_header_progress)
@@ -374,7 +376,6 @@ class AutoUvPage(AutoUvView):
         if update.candidate_curve is not None:
             curve_id, points = update.candidate_curve
             plot.set_candidate_points(points, curve_id=curve_id)
-            self.sync_shared_curves()
         if update.tier_curve is not None:
             self.show_tier_curve(*update.tier_curve)
         if update.probe_marker is not None:
@@ -538,10 +539,15 @@ class AutoUvPage(AutoUvView):
                 color=TIER_COLORS[title],
                 alpha=255,
                 width=3,
-                z_value=2,
+                z_value=2 + TIERS.index(title),
             )
             self.tier_traces[title] = self.plot.comparison_curves[-1]
-        self.sync_shared_curves()
+        # Nest solid strokes when two or three tiers share a curve. This
+        # keeps each colour visible without shifting any measured point.
+        for name, trace in self.tier_traces.items():
+            later = TIERS[TIERS.index(name) + 1 :]
+            shared = sum(self.tier_points.get(t) == self.tier_points[name] for t in later)
+            trace.setPen(self.plot.pg.mkPen(TIER_COLORS[name], width=3 + 4 * shared))
 
     def shared_tier(self, title: str) -> str:
         """The earlier tier whose curve ``title`` repeats ("" if none): a
@@ -554,22 +560,6 @@ class AutoUvPage(AutoUvView):
                 if key and self.tier_points.get(earlier) == key
             ),
             "",
-        )
-
-    def sync_shared_curves(self) -> None:
-        """A curve that repeats another is dashed in its own colour over it,
-        so both colours stay visible; the live candidate too."""
-        for title, trace in self.tier_traces.items():
-            shared = bool(self.shared_tier(title))
-            pen = self.plot.pg.mkPen(TIER_COLORS[title], width=3)
-            if shared:
-                pen.setStyle(C.Qt.PenStyle.CustomDashLine)
-                pen.setDashPattern([2.5, 2.5])
-            trace.setPen(pen)
-            trace.setZValue(3 if shared else 2)
-        live = curve_key(self.plot._candidate_points)
-        self.plot.set_candidate_dashed(
-            bool(live) and live in self.tier_points.values()
         )
 
     def write_run(self, index: int) -> None:
@@ -588,23 +578,27 @@ class AutoUvPage(AutoUvView):
             detail=IDLE_DETAIL if idle else session.status,
             detail_tooltip=session.status,
         )
-        active = next(
-            (tier for tier, state in session.tier_states.items() if state == "active"),
-            None,
-        )
+        active = session.active_tier
         self.plot.set_candidate_tier_color(
             TIER_COLORS.get(active.title()) if active and busy else None
         )
+        # Once confirmed, the solid tier trace replaces the dotted candidate.
+        # Keep the moving telemetry marker during final verification.
+        if self.plot.candidate_curve is not None:
+            confirmed = self.tier_points.get(active.title()) if active else None
+            self.plot.candidate_curve.setVisible(
+                not self.tier_traces or bool(
+                    active and (not confirmed or confirmed != curve_key(self.plot._candidate_points))
+                )
+            )
         self.tier_strip.setVisible(bool(session.tier_states))
         self.tier_strip.set_states(
             {tier.title(): state for tier, state in session.tier_states.items()},
             final_tier=self.final_tier(),
         )
         self.show_actions(
-            busy=busy, stopping=session.stage == "Stopping", import_ready=not self.other_busy
+            ready=not busy and not self.other_busy, busy=busy, stopping=session.stage == "Stopping"
         )
-        if self.other_busy:
-            self.setup_button.setEnabled(False)
         self.show_log_state()
         rows = session.runs.rows
         finished = sum(not run.active for run in rows)
@@ -646,22 +640,16 @@ class AutoUvPage(AutoUvView):
         running = next((run for run in reversed(rows) if run.active), None)
         if running is None or running.kind not in ("final", "resume"):
             return None
-        active = next(
-            (tier for tier, state in self.session.tier_states.items() if state == "active"),
-            None,
-        )
+        active = self.session.active_tier
         return active.title() if active else None
 
     def highlight(self, row, *_):
         rows = self.session.runs.rows
         run = rows[row] if 0 <= row < len(rows) else None
         if run is None or run.kind == "baseline":
-            self.plot.set_selection_color(None)
-            self.plot.set_highlighted_curve(None)
+            self.plot.select_run(None, None)
         else:
-            tier = run_tier(run)
-            self.plot.set_selection_color(TIER_COLORS.get(tier) if tier else None)
-            self.plot.set_highlighted_curve(run.candidate_id)
+            self.plot.select_run(run.candidate_id, run_color(run))
         self.update_legend()
 
     def update_legend(self):
@@ -673,13 +661,10 @@ class AutoUvPage(AutoUvView):
         for tier in TIERS:
             if tier in self.tier_traces:
                 shared = self.shared_tier(tier)
-                items.append(
-                    (f"{tier} tier = {shared}", TIER_COLORS[tier], "dashed")
-                    if shared
-                    else (tier + " tier", TIER_COLORS[tier], "solid")
-                )
-        if self.engine.verify_controller.is_running() or any(
-            run.active for run in self.session.runs.rows
+                label = f"{tier} tier = {shared}" if shared else f"{tier} tier"
+                items.append((label, TIER_COLORS[tier], "solid"))
+        if self.plot.candidate_curve is not None and self.plot.candidate_curve.isVisible() and (
+            self.engine.verify_controller.is_running() or any(run.active for run in self.session.runs.rows)
         ):
             items.append(
                 ("Live candidate", self.plot.candidate_tier_color or "candidateCurve", "dot")
@@ -687,14 +672,7 @@ class AutoUvPage(AutoUvView):
         row = self.table.currentRow()
         rows = self.session.runs.rows
         if 0 <= row < len(rows) and rows[row].kind != "baseline":
-            tier = run_tier(rows[row])
-            items.append(
-                (
-                    f"Run {row + 1} (selected)",
-                    TIER_COLORS.get(tier, "candidateCurve") if tier else "candidateCurve",
-                    "selected",
-                )
-            )
+            items.append((f"Run {row + 1} (selected)", run_color(rows[row]), "selected"))
         if [tuple(i) for i in self.legend.items] != items:
             self.legend.set_items(items)
 
@@ -722,11 +700,9 @@ def stage_tone(stage: str, *, busy: bool) -> str:
     return "idle"
 
 
-def run_tier(run: ScanRun) -> str | None:
-    """Title-case tier of a run, from its stage (efficiency-candidate...)."""
-    stage = str(run.payload.get("stage", "")).lower()
-    tier = normalized_tier(stage.split("-", 1)[0])
-    return tier.title() if tier else None
+def run_color(run: ScanRun) -> str:
+    tier = run.tier or normalized_tier(str(run.payload.get("stage", "")).split("-", 1)[0])
+    return TIER_COLORS[tier.title()] if tier else "candidateCurve"
 
 
 def run_cells(index: int, run: ScanRun, runs: ScanRuns) -> RunCells:

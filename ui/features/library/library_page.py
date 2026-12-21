@@ -90,6 +90,11 @@ class GameRowDelegate(W.QStyledItemDelegate):
     """The list row as the panel draws it, plus a painted 6 px marker on the
     right edge: an accent dot when wrapped, a quiet ring when not."""
 
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        # Leave space between the cover and title without resizing the artwork.
+        option.decorationSize += C.QSize(GAP["sm"], 0)
+
     def paint(self, painter, option, index):
         super().paint(painter, option, index)
         game = index.data(GAME_ROLE)
@@ -156,7 +161,7 @@ class LibraryPanel(GameLibraryPanel):
         active ones.
         """
         pane = super()._build_library()
-        pane.layout().setContentsMargins(GAP["lg"], 14, GAP["lg"], GAP["lg"])
+        self.game_list.setAlternatingRowColors(True)
         self.game_list.setItemDelegate(GameRowDelegate(self.game_list))
         self.search = W.QLineEdit()
         self.search.setAccessibleName("Search games")
@@ -262,6 +267,10 @@ class LibraryPanel(GameLibraryPanel):
         button.setMinimumWidth(
             button.fontMetrics().horizontalAdvance("Filters (3)") + 2 * GAP["sm"] + 4
         )
+        tools = (self.sort_combo, button, self.all_games_button)
+        height = max(tool.sizeHint().height() for tool in tools)
+        for tool in tools:
+            tool.setFixedHeight(height)
         width = max(300, pane.minimumSizeHint().width())
         pane.setMinimumWidth(width)
         self.splitter.setSizes([width, 800])

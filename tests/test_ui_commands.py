@@ -473,19 +473,6 @@ def test_final_choice_table_uses_profile_delta_rendering_for_fps_columns(qapp) -
     assert regressed_power.foreground().color().name() == "#ff6b6b"
 
 
-def test_single_gpu_profile_target_uses_disabled_colors() -> None:
-    label_style = STYLESHEET.split(
-        "QLabel#profileTargetGpuLabel:disabled {", 1
-    )[1].split("}", 1)[0]
-    combo_style = STYLESHEET.split(
-        "QComboBox#profileTargetGpu:disabled {", 1
-    )[1].split("}", 1)[0]
-
-    assert "color: #7f8794" in label_style
-    assert "color: #7f8794" in combo_style
-    assert "background: #252b34" in combo_style
-
-
 def test_auto_uv_preset_defaults_and_gpu_table_default() -> None:
     # One click, three profiles: the adaptive all-tiers scan is the default.
     assert DEFAULT_AUTO_UV_PRESET == "adaptive"
@@ -648,12 +635,7 @@ def test_gpu_undervolting_purpose_text_is_user_facing() -> None:
     assert "trial and error" in GPU_UNDERVOLTING_PURPOSE_TEXT
 
 
-def test_auto_uv_preset_control_has_breathing_room_and_autofill_note() -> None:
-    assert "QGroupBox#autoUvPresetGroup" in STYLESHEET
-    assert "QPushButton#autoUvPresetButton" in STYLESHEET
-    assert 'presetId="efficiency"' in STYLESHEET
-    assert 'presetId="balanced"' in STYLESHEET
-    assert 'presetId="performance"' in STYLESHEET
+def test_auto_uv_preset_controls_and_autofill_note() -> None:
     source = Path("ui/dialogs/scan_tuning.py").read_text(encoding="utf-8")
     assert "SCAN_SCOPE_FULL" in source
     assert "SCAN_SCOPE_SELECTED_PROFILE" in source
@@ -694,19 +676,7 @@ def test_auto_uv_preset_control_has_breathing_room_and_autofill_note() -> None:
     assert '"penguin-burner.png"' in source
 
 
-def test_advanced_tuning_group_has_breathing_room() -> None:
-    assert "QGroupBox#advancedTuningGroup" in STYLESHEET
-    assert "margin-top: 12px;" in STYLESHEET
-    assert "QGroupBox#autoUvPresetGroup {\n    margin-top: 6px;" in STYLESHEET
-    source = Path("ui/dialogs/scan_tuning.py").read_text(encoding="utf-8")
-    assert "layout.setContentsMargins(18, 16, 18, 16)" in source
-    assert "layout.setSpacing(8)" in source
-    assert "preset_layout.setContentsMargins(14, 18, 14, 12)" in source
-    assert "advanced_layout.setContentsMargins(18, 28, 18, 16)" in source
-    assert "dialog.setMinimumWidth(860)" in source
-    assert "dialog.resize(860, dialog.sizeHint().height())" in source
-    assert "dialog.adjustSize()" not in source
-    assert "dialog.setFixedSize" not in source
+def test_dialog_form_rows_share_spacing() -> None:
     # Row metrics moved into the shared helpers so every settings dialog gets
     # the same spacing rather than each dialog re-deciding it.
     rows = Path("ui/dialogs/form_rows.py").read_text(encoding="utf-8")
@@ -982,7 +952,9 @@ def test_scan_tuning_dialog_keeps_geometry_stable_between_presets(qapp, monkeypa
     power_limit_slider = dialog.findChild(QtWidgets.QSlider, "powerLimitSlider")
     power_limit_spin = dialog.findChild(QtWidgets.QSpinBox, "powerLimitSpin")
     max_clock_drop_spin = dialog.findChild(QtWidgets.QDoubleSpinBox, "maxClockDropSpin")
-    assert dialog.minimumWidth() == 860
+    available = dialog.screen().availableGeometry()
+    assert dialog.width() == min(860, int(available.width() * 0.95))
+    assert dialog.height() < available.height()
     assert gpu_combo is not None
     assert gpu_combo.count() == 2
     assert gpu_combo.currentData() == 1
@@ -1135,6 +1107,42 @@ def _set_5080_power_range(monkeypatch, minimum, maximum):
     )
     monkeypatch.setattr(scan_tuning, "gpu_choices_with_fallback", lambda selected_index=None: ([gpu], 0))
     monkeypatch.setattr(scan_tuning, "read_auto_uv_nvml_info", lambda selected, gpu_client=None: info)
+
+
+def test_scan_tuning_actions_stay_visible_on_short_screens(qapp, monkeypatch) -> None:
+    from PySide6 import QtCore, QtGui, QtTest, QtWidgets
+
+    from ui.dialogs import scan_tuning
+
+    _set_5080_power_range(monkeypatch, 300, 400)
+
+    def inspect(dialog):
+        dialog.resize(760, 460)
+        dialog.show()
+        qapp.processEvents()
+        form = dialog.findChild(QtWidgets.QScrollArea)
+        footer = dialog.findChild(QtWidgets.QDialogButtonBox)
+        assert form.verticalScrollBar().maximum() > 0
+        assert form.horizontalScrollBar().maximum() == 0
+        assert form.geometry().bottom() < footer.geometry().top()
+        assert dialog.rect().contains(footer.geometry())
+        assert {b.text() for b in footer.buttons()} == {"Start Auto Undervolt", "Cancel"}
+        page = dialog.findChild(QtWidgets.QStackedWidget).currentWidget()
+        slider = page.findChild(QtWidgets.QSlider, "powerLimitSlider")
+        power = page.findChild(QtWidgets.QSpinBox, "powerLimitSpin")
+        slider.setFocus()
+        QtTest.QTest.keyClick(slider, QtCore.Qt.Key.Key_Tab)
+        qapp.processEvents()
+        assert power.hasFocus()
+        assert power.visibleRegion().boundingRect() == power.rect()
+        assert all(button.isVisible() for button in footer.buttons())
+        dialog.reject()
+        return dialog.result()
+
+    monkeypatch.setattr(QtWidgets.QDialog, "exec", inspect)
+    assert scan_tuning.select_scan_tuning(
+        QtCore=QtCore, QtGui=QtGui, QtWidgets=QtWidgets, parent=None,
+    ) is None
 
 
 def test_scan_tuning_enter_in_numeric_field_only_commits_value(qapp, monkeypatch) -> None:

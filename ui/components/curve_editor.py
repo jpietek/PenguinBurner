@@ -139,7 +139,7 @@ def install_curve_editor_shortcut_legend(
     legend_filter = CurveEditorLegendFilter(parent)
     plot_widget.installEventFilter(legend_filter)
     sync_legend()
-    QtCore.QTimer.singleShot(0, position_legend)
+    QtCore.QTimer.singleShot(0, legend_overlay, position_legend)
     return legend_overlay, legend_filter
 
 

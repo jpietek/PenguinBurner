@@ -13,19 +13,18 @@ from curve_editors.uv.vf_curve_manual_editor import (
     editable_anchor_from_profile,
     manual_edit_control_voltage_mvs,
 )
-from profiles.gpu_identity import profile_gpu_label, profile_gpu_uuid
+from profiles.gpu_identity import profile_gpu_uuid
 from profiles.uv.memory_offset_edit import editable_memory_offset_from_profile
 from profiles.uv.profile_presentation import (
-    format_number,
     profile_name,
     profile_source_label,
-    to_float,
 )
 from profiles.uv.profile_rules import (
     NO_SILENT_FAN_CURVE,
     boot_apply_checked,
     delete_confirmation_text,
     main_gpu_change_allowed,
+    profile_can_apply,
     profile_can_verify,
     profile_status_label,
     tier_winner_ids,
@@ -37,20 +36,12 @@ from profiles.uv.profile_tiers import (
 )
 from ui.components import confirm_dialog
 from ui.components.page_header import PAGE_MARGINS, PageHeader
-from ui.components.profile_style import (
-    apply_style,
-    divider,
-    text_label,
-    trash_icon,
-)
+from ui.components.profile_style import apply_style, text_label
 from ui.design.style import GAP
 from ui.dialogs.error_details import process_failure_details, show_error_dialog
 from ui.features.profiles import profile_model as model
-from ui.features.profiles.profile_detail import (
-    DetailState,
-    Metric,
-    ProfileDetailCard,
-)
+from ui.features.profiles.profile_curves import SavedCurves
+from ui.features.profiles.profile_detail import DetailState, ProfileDetails
 from ui.features.profiles.profile_model import (
     CommandResult,
     LactExport,
@@ -62,7 +53,7 @@ from ui.features.profiles.runtime_profiles_source import RuntimeProfilesSource
 
 HINT = (
     "Ctrl-click selects several profiles and Shift-click selects a range. Press "
-    "Delete, use the trash button or right-click to delete the selection. "
+    "Delete or right-click to delete the selection. Right-click a heading to choose columns. "
     "Per-game Adaptive targets are set in Game Library."
 )
 RESTORE_TIP = (
@@ -106,7 +97,11 @@ class ProfileDialogs:
 
     def confirm(self, parent, title: str, text: str, *, accept: str = "Yes") -> bool:
         return confirm_dialog.confirm(
-            parent, title, text, accept=accept, destructive=accept in DESTRUCTIVE_ACTIONS
+            parent,
+            title,
+            text,
+            accept=accept,
+            destructive=accept in DESTRUCTIVE_ACTIONS,
         )
 
     def info(self, parent, title: str, text: str) -> None:
@@ -148,19 +143,20 @@ class ProfileDialogs:
             save_callback=save,
         )
 
-    def lact_directory(self, parent, suggestions: list[str]) -> str | None:
-        """Pick the export directory: suggestions, or Browse… for any folder."""
+    def lact_options(
+        self, parent, profiles: dict[str, str], selected: str, suggestions: list[str]
+    ) -> tuple[str, str] | None:
+        """Choose one saved curve and the directory for LACT's config.yaml."""
         dialog = W.QDialog(parent)
         dialog.setWindowTitle("Export LACT")
-        layout = W.QVBoxLayout(dialog)
-        layout.addWidget(
-            text_label(
-                "Choose the directory that holds LACT's config.yaml. The GPU id "
-                "is read from that file.",
-                "profilesCaption",
-                wrap=True,
-            )
-        )
+        layout = W.QFormLayout(dialog)
+        layout.setFieldGrowthPolicy(W.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        picker = W.QComboBox()
+        picker.setMinimumContentsLength(50)
+        for profile_id, label in profiles.items():
+            picker.addItem(label, profile_id)
+        picker.setCurrentIndex(max(0, picker.findData(selected)))
+        layout.addRow("&Profile", picker)
         row = W.QHBoxLayout()
         combo = W.QComboBox()
         combo.setEditable(True)
@@ -178,18 +174,29 @@ class ProfileDialogs:
         browse.clicked.connect(pick)
         row.addWidget(combo, 1)
         row.addWidget(browse)
-        layout.addLayout(row)
+        folder_label = W.QLabel("&Folder")
+        folder_label.setBuddy(combo)
+        layout.addRow(folder_label, row)
+        layout.addRow(
+            text_label(
+                "Export replaces config.yaml in this folder. The GPU ID comes from "
+                "that file or /etc/lact/config.yaml.",
+                "profilesCaption",
+                wrap=True,
+            )
+        )
         buttons = W.QDialogButtonBox()
         export = buttons.addButton("Export", W.QDialogButtonBox.ButtonRole.AcceptRole)
         export.setObjectName("nextAction")
         buttons.addButton(W.QDialogButtonBox.StandardButton.Cancel)
-        export.setDefault(True)
+        export.setEnabled(bool(combo.currentText().strip()))
+        combo.currentTextChanged.connect(lambda text: export.setEnabled(bool(text.strip())))
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
-        layout.addWidget(buttons)
-        if dialog.exec() != W.QDialog.DialogCode.Accepted:
-            return None
-        return combo.currentText().strip() or None
+        layout.addRow(buttons)
+        accepted = dialog.exec() == W.QDialog.DialogCode.Accepted
+        dialog.deleteLater()
+        return (picker.currentData(), combo.currentText().strip()) if accepted else None
 
     def afterburner_entry(self, parent) -> dict | None:
         """The Afterburner chooser: pick an exported slot to import."""
@@ -330,43 +337,25 @@ class ProfilesPage(W.QWidget):
         column.setContentsMargins(*PAGE_MARGINS)
         column.setSpacing(GAP["md"])
 
-        column.addWidget(
-            PageHeader("Profiles", "Apply, edit and verify saved undervolt profiles.")
+        self.header = PageHeader("Profiles", "Saved profiles")
+        self.count_label = self.header.subtitle
+        self.count_label.setWordWrap(False)
+        self.detail = ProfileDetails()
+        self.header.add_action(self.detail.toolbar)
+        self.count_label.setSizePolicy(
+            W.QSizePolicy.Policy.Fixed, W.QSizePolicy.Policy.Preferred
         )
-
-        # Saved profiles: header + toolbar, target bar, table, hint.
-        self.table_card = W.QFrame()
-        self.table_card.setObjectName("profilesCard")
-        card = W.QVBoxLayout(self.table_card)
-        card.setContentsMargins(0, 0, 0, 0)
-        card.setSpacing(0)
-        head = W.QHBoxLayout()
-        head.setContentsMargins(GAP["lg"], GAP["md"] + 2, GAP["lg"], GAP["md"])
-        titles = W.QVBoxLayout()
-        titles.setSpacing(2)
-        titles.addWidget(text_label("Saved profiles", "profilesTitle"))
-        self.count_label = text_label("", "profilesCaption")
-        titles.addWidget(self.count_label)
-        head.addLayout(titles, 1)
-        self.delete_button = W.QToolButton()
-        self.delete_button.setObjectName("profilesIconButton")
-        self.delete_button.setIcon(trash_icon())
-        self.delete_button.setIconSize(C.QSize(18, 18))
+        column.addWidget(self.header)
+        self.delete_button = self.detail.delete_action
         self.delete_button.setToolTip("Delete selected profiles")
-        self.delete_button.setAccessibleName("Delete selected profiles")
-        self.delete_button.clicked.connect(lambda: self.delete_selected())
-        self.restore_button = W.QPushButton("Restore defaults")
-        self.restore_button.setObjectName("restoreDefaults")
+        self.delete_button.triggered.connect(lambda: self.delete_selected())
+        self.restore_button = self.detail.restore_action
         self.restore_button.setToolTip(RESTORE_TIP)
-        self.restore_button.clicked.connect(lambda: self.restore_defaults())
-        head.addWidget(self.delete_button, 0, C.Qt.AlignmentFlag.AlignVCenter)
-        head.addSpacing(GAP["sm"])
-        head.addWidget(self.restore_button, 0, C.Qt.AlignmentFlag.AlignVCenter)
-        card.addLayout(head)
+        self.restore_button.triggered.connect(self.restore_defaults)
 
         self.target_bar = W.QWidget()
         bar = W.QHBoxLayout(self.target_bar)
-        bar.setContentsMargins(GAP["lg"], 0, GAP["lg"], GAP["md"])
+        bar.setContentsMargins(0, 0, 0, 0)
         bar.setSpacing(GAP["sm"])
         target_label = text_label("Target GPU", "profilesRowTitle")
         self.target_combo = W.QComboBox()
@@ -389,7 +378,11 @@ class ProfilesPage(W.QWidget):
             )
         )
         bar.addStretch()
-        card.addWidget(self.target_bar)
+        column.addWidget(self.target_bar)
+        self.table_card = W.QFrame()
+        self.table_card.setObjectName("profilesCard")
+        card = W.QVBoxLayout(self.table_card)
+        card.setContentsMargins(1, 1, 1, 1)
 
         self.table = ProfileTable()
         self.table.sort_requested.connect(self.sort_by)
@@ -402,20 +395,15 @@ class ProfilesPage(W.QWidget):
         )
         self.empty_row.setContentsMargins(GAP["lg"], GAP["md"], 0, GAP["md"])
         card.addWidget(self.empty_row)
-        card.addWidget(divider())
-        hint = text_label(HINT, "profilesHint", wrap=True)
-        hint.setContentsMargins(GAP["lg"], GAP["sm"] + 2, GAP["lg"], GAP["sm"] + 2)
-        card.addWidget(hint)
-        column.addWidget(self.table_card)
+        self.table.setWhatsThis(HINT)
+        column.addWidget(self.table_card, 3)
 
-        self.detail = ProfileDetailCard()
-        self.detail.edit_vf.connect(lambda: self.edit_vf(self.lead_id()))
-        self.detail.edit_fan.connect(lambda: self.edit_fan(self.lead_id()))
-        self.detail.verify.connect(lambda: self.verify(self.lead_id()))
+        self.detail.edit_vf.triggered.connect(lambda: self.edit_vf(self.lead_id()))
+        self.detail.edit_fan.triggered.connect(lambda: self.edit_fan(self.lead_id()))
+        self.detail.verify.triggered.connect(lambda: self.verify(self.lead_id()))
         self.detail.primary.connect(self._primary)
-        self.detail.silent_fan_toggled.connect(self.set_silent_fan)
-        self.detail.startup_toggled.connect(self.set_apply_on_startup)
-        self.detail.delete_selection.connect(lambda: self.delete_selected())
+        self.detail.silent_switch.toggled.connect(self.set_silent_fan)
+        self.detail.startup_switch.toggled.connect(self.set_apply_on_startup)
         self.more_menu = W.QMenu(self.detail)
         self.more_menu.setObjectName("profilesMenu")
         self.more_menu.aboutToShow.connect(
@@ -423,8 +411,8 @@ class ProfilesPage(W.QWidget):
                 self.more_menu, [self.lead_id()] if self.lead_id() else []
             )
         )
-        self.detail.set_more_menu(self.more_menu)
-        column.addWidget(self.detail, 1)
+        self.detail.more_button.setMenu(self.more_menu)
+        column.addWidget(self.detail, 4)
 
         # Empty state: nothing saved yet.
         self.empty_card = W.QFrame()
@@ -493,8 +481,7 @@ class ProfilesPage(W.QWidget):
         )
         changed = target != self.target
         self.target = target
-        blocked = self.target_combo.blockSignals(True)
-        try:
+        with C.QSignalBlocker(self.target_combo):
             self.target_combo.clear()
             if target.selection_required:
                 self.target_combo.addItem("Choose target GPU…", "")
@@ -502,8 +489,6 @@ class ProfilesPage(W.QWidget):
                 self.target_combo.addItem(gpu.label, gpu.uuid)
             index = max(0, self.target_combo.findData(target.uuid))
             self.target_combo.setCurrentIndex(index)
-        finally:
-            self.target_combo.blockSignals(blocked)
         self.target_bar.setVisible(target.selection_required)
         if changed:
             self.target_gpu_changed.emit(-1 if target.index is None else target.index)
@@ -598,7 +583,7 @@ class ProfilesPage(W.QWidget):
 
     def _render(self) -> None:
         has_any = bool(self.profiles)
-        for widget in (self.table_card, self.detail):
+        for widget in (self.header, self.table_card, self.detail):
             widget.setVisible(has_any)
         self.empty_card.setVisible(not has_any)
         rows = self.ordered()
@@ -613,15 +598,15 @@ class ProfilesPage(W.QWidget):
         table_rows = []
         for profile in rows:
             pid = profile["profile_id"]
-            pills: list[tuple[str, str]] = []
+            labels = []
             if runtime.running_selector == pid:
-                pills.append(("Running", "accent"))
+                labels.append("Running")
             if not model.is_applicable(profile):
-                pills.append(("Needs verification", "warning"))
+                labels.append("Needs verification")
             if pid in boot_ids:
-                pills.append(("At startup", "quiet"))
+                labels.append("At startup")
             if pid == self.preferred_id:
-                pills.append(("New", "accent"))
+                labels.append("New")
             table_rows.append(
                 TableRow(
                     pid,
@@ -630,19 +615,31 @@ class ProfilesPage(W.QWidget):
                         factory_power_w=model.factory_power_limit(profile, gpus),
                         tier=model.tier_label(profile, winners),
                     ),
-                    tuple(pills),
+                    tuple(labels),
                 )
             )
-        self.table.header.set_sort(self.sort_column, self.descending)
+        self.table.set_sort(self.sort_column, self.descending)
         self.table.set_rows(table_rows, self.selected)
-        self.table.fit_height()
+        self.table.setColumnHidden(
+            model.GPU,
+            self.target.single_gpu
+            and all(
+                profile_gpu_uuid(p).casefold() == self.target.uuid.casefold()
+                for p in rows
+            ),
+        )
         self.table.setVisible(bool(rows))
         self.empty_row.setVisible(not rows)
         count = len(rows)
         text = f"{count} profile" + ("" if count == 1 else "s")
         if len(self.selected) > 1:
             text += f" · {len(self.selected)} selected"
-        self.count_label.setText(text)
+        self.count_label.setText(
+            self.target.gpu.label
+            if self.target.single_gpu and self.target.gpu
+            else text
+        )
+        self.count_label.setToolTip(text)
         busy = self.busy()
         deletable = bool(self.selected) and all(
             model.is_deletable(p) for p in (self.profile(i) for i in self.selected) if p
@@ -663,9 +660,8 @@ class ProfilesPage(W.QWidget):
         boot = self.boot()
         has_boot = boot is not None
         checked = bool(boot and boot.main_gpu)
-        blocked = self.main_gpu.blockSignals(True)
-        self.main_gpu.setChecked(checked)
-        self.main_gpu.blockSignals(blocked)
+        with C.QSignalBlocker(self.main_gpu):
+            self.main_gpu.setChecked(checked)
         self.main_gpu.setEnabled(
             not self.busy()
             and self.target.selection_required
@@ -708,62 +704,23 @@ class ProfilesPage(W.QWidget):
                 mode="multi",
                 title=f"{len(names)} profiles selected",
                 subtitle=", ".join(names),
-                selected_names=names,
-                delete_enabled=self.delete_button.isEnabled(),
             )
         profile = self.profile(self.lead_id())
         if profile is None:
             return DetailState()
         pid = profile["profile_id"]
         name = profile_name(profile)
-        winners = self._winners()
-        tier = model.tier_label(profile, winners)
-        gpu_text = profile_gpu_label(profile)
-        uuid = profile_gpu_uuid(profile)
-        gpu = next((g for g in self.target.gpus if g.uuid == uuid), None)
-        subtitle = " · ".join(
-            filter(
-                None,
-                (
-                    profile_source_label(profile),
-                    f"{tier} tier" if tier else "",
-                    gpu.label if gpu else gpu_text,
-                ),
-            )
-        )
-        has_plan = bool(self.source.curve_plan(pid))
-        has_fan = bool(self.source.fan_curve(pid))
+        plan = self.source.curve_plan(pid)
+        fan = self.source.fan_curve(pid)
+        has_plan, has_fan = bool(plan), bool(fan)
         reasons = model.action_reasons(
             profile, self.target, busy=busy, has_vf_plan=has_plan, has_fan_curve=has_fan
         )
-        meas = to_float(profile.get("avg_core_clock_mhz"))
-        memory = model.memory_clock_mhz(profile)
-        stored = editable_memory_offset_from_profile(profile)
-        metrics = (
-            Metric(
-                "Core voltage",
-                format_number(profile.get("candidate_voltage_mv"), precision=0) or "–",
-                "mV",
-            ),
-            Metric(
-                "Target clock",
-                format_number(profile.get("lock_clock_mhz"), precision=0) or "–",
-                "MHz",
-            ),
-            Metric(
-                "Effective clock",
-                "–" if meas is None else str(round(meas)),
-                "" if meas is None else "MHz",
-                model.profile_cells(profile, factory_power_w=None, tier="")[
-                    model.EFFECTIVE
-                ].tooltip,
-            ),
-            Metric(
-                "Memory offset",
-                "–" if memory is None else f"{memory:+d}" if memory else "0",
-                "" if memory is None else "MHz",
-                "" if stored is None else model.transfer_rate_text(stored),
-            ),
+        curves = SavedCurves(
+            stock=tuple((p["voltage_mv"], p["base_mhz"]) for p in plan),
+            saved=tuple((p["voltage_mv"], p["target_mhz"]) for p in plan),
+            fan=tuple(fan),
+            target=editable_anchor_from_profile(profile) if plan else None,
         )
         applicable = model.is_applicable(profile)
         refusal = model.apply_refusal(profile, self.target)
@@ -779,24 +736,11 @@ class ProfilesPage(W.QWidget):
             not runtime.running_gpu_uuid or runtime.running_gpu_uuid == self.target.uuid
         )
         startup = self.startup_checked()
-        if not applicable:
-            session = "This edited profile must be verified before it can be applied."
-            tone = "warning"
-        elif refusal:
-            session, tone = refusal, "warning"
-        elif running_here:
-            # The Running pill already says it; the line names only what the
-            # last action did, never both.
-            session, tone = (
-                ("", "")
-                if self.notice[0]
-                else (f"{name} is running on {self._where()}.", "")
-            )
-        else:
-            session = f"Applies {name} to {self._where()}" + (
-                " now and at startup." if startup else " for this session."
-            )
-            tone = ""
+        warning = (
+            "This edited profile must be verified before it can be applied."
+            if not applicable
+            else refusal
+        )
         if not applicable:
             primary_text, action = "Verify…", "verify"
             primary_enabled = not reasons["verify"]
@@ -807,8 +751,6 @@ class ProfilesPage(W.QWidget):
             action = "apply"
             if self.target.selection_required and self.target.chosen:
                 primary_text = f"Apply to GPU {self.target.index}"
-            elif len(name) <= 18:
-                primary_text = f"Apply {name}"
             else:
                 primary_text = "Apply"
             primary_enabled = not busy and not refusal
@@ -821,17 +763,19 @@ class ProfilesPage(W.QWidget):
                 primary_text = "Re-apply"
                 primary_tip = f"{name} is running now. Apply it again."
         boot = self.boot()
-        status = model.verification_label(profile)
+        notice = self.notice
+        if warning and warning != notice[0]:
+            text = "\n".join(filter(None, (notice[0], warning)))
+            notice = (text, "loss" if notice[1] == "loss" else "warning")
         return DetailState(
             mode="single",
             title=name,
-            subtitle=subtitle,
-            status=status,
-            metrics=metrics,
+            subtitle=profile_source_label(profile),
+            status=model.verification_label(profile),
+            curves=curves,
             edit_vf_reason=reasons["edit_vf"],
             show_fan_button=has_fan,
             verify_reason=reasons["verify"],
-            more_enabled=True,
             silent_fan_checked=self.silent_fan,
             silent_fan_enabled=not busy,
             silent_fan_subtitle=(
@@ -851,15 +795,12 @@ class ProfilesPage(W.QWidget):
             startup_profile=model.boot_label(self.profiles, boot)
             if self.target.chosen
             else "–",
-            startup_profile_subtitle=f"What {self._where()} runs after boot.",
-            session_subtitle=session,
-            session_tone=tone,
             primary_text=primary_text,
             primary_action=action,
             primary_enabled=primary_enabled,
             primary_tooltip=primary_tip,
             primary_secondary=bool(applicable and running_here and not refusal),
-            notice=self.notice,
+            notice=notice,
         )
 
     def _emit_status(self) -> None:
@@ -897,7 +838,7 @@ class ProfilesPage(W.QWidget):
 
     def _table_selection(self, ids: list[str]) -> None:
         current = self.table.row_id(self.table.currentRow())
-        # Keep the clicked row as the lead so the detail card follows it.
+        # Keep the clicked row as the lead so the preview follows it.
         if current in ids:
             ids = [i for i in ids if i != current] + [current]
         self.selected = list(ids)
@@ -1399,13 +1340,29 @@ class ProfilesPage(W.QWidget):
             self, current=current, min_mhz=low, max_mhz=high, save=save
         )
 
-    def export_lact(self, profile_id: str) -> None:
-        profile = self.profile(profile_id)
-        if self.busy() or profile is None or not model.is_applicable(profile):
+    def export_lact(self, profile_id: str = "") -> None:
+        if self.busy():
             return
-        directory = self.dialogs.lact_directory(self, self.source.lact_directories())
-        if not directory:
+        winners = self._winners()
+        choices = {}
+        for profile in self.ordered():
+            if profile_can_apply(profile):
+                labels = (
+                    model.tier_label(profile, winners),
+                    profile_name(profile),
+                    model.date_text(profile),
+                    model.gpu_cell(profile).text if not self.target.single_gpu else "",
+                )
+                choices[profile["profile_id"]] = " · ".join(filter(None, labels))
+        if not choices:
+            self.dialogs.info(self, "Export LACT", "Verify a saved profile in Profiles before exporting.")
             return
+        options = self.dialogs.lact_options(
+            self, choices, profile_id or self.lead_id(), self.source.lact_directories()
+        )
+        if not options or self.busy():
+            return
+        profile_id, directory = options
         result = self.source.export_lact(
             profile_id, directory, include_fan_curve=self.silent_fan
         )
@@ -1443,9 +1400,7 @@ class ProfilesPage(W.QWidget):
             return None
         return self.import_afterburner(entry)
 
-    def import_afterburner(
-        self, entry: dict
-    ) -> str | None:
+    def import_afterburner(self, entry: dict) -> str | None:
         """Save an entry picked in the real Afterburner import dialog."""
         if self.busy():
             self.notice = (

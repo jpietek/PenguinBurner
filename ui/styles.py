@@ -36,27 +36,6 @@ QLabel#gpuNvmlInfo, QLabel#autoUvTargetCaution {{
     padding: 7px 9px;
 }}
 /* --- Game Library ------------------------------------------------------- */
-/* One library tab now holds every launcher, so these names carry no launcher
-   in them. The Steam block below is the old per-launcher panel's and goes
-   when that panel does. */
-/* No alternating bands: a rounded hover and selection, as both old library
-   tabs drew their rows. */
-QListWidget#gameList {{
-    background: {theme.SURFACE_BG};
-    outline: 0;
-}}
-QListWidget#gameList::item {{
-    border-radius: 5px;
-    color: {theme.TEXT};
-    padding: 5px 7px;
-}}
-QListWidget#gameList::item:hover {{
-    background: {theme.CONTROL_HOVER_BG};
-}}
-QListWidget#gameList::item:selected {{
-    background: {theme.PROFILE_SELECTED_BG};
-    color: {theme.TEXT_STRONG};
-}}
 QFrame#libraryPane {{
     background: {theme.SURFACE_BG};
     border: 1px solid {theme.BORDER};
@@ -230,50 +209,14 @@ QLabel#prefRowSubtitle {{
 QLabel#prefRowSubtitle:disabled {{
     color: {theme.TEXT_DISABLED};
 }}
-/* Same framed panes, pane title and field label as the Steam tab, so the two
-   library tabs read as one application rather than two. */
-/* The frame belongs to the scroll area, not to the page inside it: on the
-   page it would scroll away with the content and leave the pane unbounded. */
-/* The settings page is a field the cards sit on, so it takes the window tone
-   rather than the raised surface the list uses. Styled on the frame around the
-   scroll area -- see _build_settings for why the scroll area itself is left
-   alone. */
-/* Same greying as the Steam tab's selectors: without this a gated combo still
-   drew its value in full-strength text, so a disabled row read as an active
-   one. */
-QGroupBox#autoUvPresetGroup {{
-    margin-top: 6px;
-}}
-QGroupBox#autoUvScanScopeGroup {{
-    margin-top: 6px;
-}}
-QLabel#autoUvScanEstimate {{
+QLabel#autoUvScanEstimate, QLabel#autoUvPresetSequence {{
     color: {theme.TEXT_MUTED};
     font-size: 11px;
-}}
-QLabel#autoUvPresetSequence {{
-    color: {theme.TEXT_MUTED};
-    font-size: 11px;
-}}
-QFrame#autoUvTierProgress {{
-    background: transparent;
-    border: 0;
-}}
-QGroupBox#advancedTuningGroup {{
-    margin-top: 12px;
 }}
 QLineEdit, QPlainTextEdit, QTableWidget, QListWidget, QComboBox {{
     background: {theme.SURFACE_BG};
     border: 1px solid {theme.BORDER};
     color: {theme.TEXT};
-}}
-QLabel#profileTargetGpuLabel:disabled {{
-    color: {theme.TEXT_DISABLED};
-}}
-QComboBox#profileTargetGpu:disabled {{
-    background: {theme.CONTROL_BG};
-    border-color: {theme.BORDER};
-    color: {theme.TEXT_DISABLED};
 }}
 QGroupBox {{
     border: 1px solid {theme.BORDER};
@@ -298,43 +241,13 @@ QPushButton:hover, QToolButton:hover {{
 QPushButton:disabled, QToolButton:disabled {{
     color: {theme.TEXT_DISABLED};
 }}
-QPushButton#autoUvScopeButton {{
-    min-width: 180px;
-    padding: 8px 14px;
+QPushButton#autoUvScopeButton, QPushButton#autoUvPresetButton {{
+    padding: 6px 12px;
 }}
-QPushButton#autoUvScopeButton:checked {{
+QPushButton#autoUvScopeButton:checked, QPushButton#autoUvPresetButton:checked {{
     background: {theme.PRIMARY_BUTTON_BG};
     border-color: {theme.PRIMARY_BUTTON_BORDER};
     color: {theme.PRIMARY_BUTTON_TEXT};
-}}
-QPushButton#autoUvPresetButton {{
-    min-width: 108px;
-    padding: 7px 12px;
-}}
-QPushButton#autoUvPresetButton[scanIncluded="true"] {{
-    color: {theme.TEXT_ON_LIGHT};
-}}
-QPushButton#autoUvPresetButton[presetId="efficiency"][scanIncluded="true"] {{
-    background: {theme.TIER_CURVE_EFFICIENCY};
-    border-color: {theme.GOOD_BRIGHT};
-}}
-QPushButton#autoUvPresetButton[presetId="efficiency"][scanIncluded="true"]:hover {{
-    border-color: {theme.GOOD_TEXT};
-}}
-QPushButton#autoUvPresetButton[presetId="balanced"][scanIncluded="true"] {{
-    background: {theme.TIER_CURVE_BALANCED};
-    border-color: #c7eaff;
-}}
-QPushButton#autoUvPresetButton[presetId="balanced"][scanIncluded="true"]:hover {{
-    border-color: #e7f7ff;
-}}
-QPushButton#autoUvPresetButton[presetId="performance"][scanIncluded="true"] {{
-    background: {theme.TIER_CURVE_PERFORMANCE};
-    border-color: {theme.ERROR_TEXT};
-    color: {theme.TEXT_ON_ERROR};
-}}
-QPushButton#autoUvPresetButton[presetId="performance"][scanIncluded="true"]:hover {{
-    border-color: #fff0f0;
 }}
 QToolButton#infoButton {{
     background: #252a31;
@@ -349,15 +262,6 @@ QToolButton#infoButton:hover {{
     background: #2f3844;
     border-color: {theme.CANDIDATE};
     color: #fff2c7;
-}}
-QProgressBar#dependencyProgress {{
-    border: 1px solid {theme.BORDER};
-    border-radius: 4px;
-    color: {theme.TEXT_PROGRESS};
-    text-align: center;
-}}
-QProgressBar#dependencyProgress::chunk {{
-    background: {theme.PRIMARY_BUTTON_BORDER};
 }}
 QTabWidget::pane {{
     border: 1px solid {theme.BORDER};

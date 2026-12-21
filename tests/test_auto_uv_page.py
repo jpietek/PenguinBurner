@@ -568,25 +568,57 @@ def test_live_probe_lines_read_as_one_summary():
     assert top_status_text("Auto-UV final state: 2760MHz@870mV") == "Auto-UV final state: 2760MHz@870mV"
 
 
-def test_a_tier_that_repeats_another_is_dashed_over_it(page_env):
+def test_shared_tiers_use_concentric_solid_strokes_at_the_same_coordinates(page_env):
     from PySide6 import QtCore as C
 
     _page_mod, page, _spy, _signals = page_env
     curve = [(850.0, 2700.0), (860.0, 2800.0), (900.0, 2800.0)]
-    page.show_tier_curve("balanced", curve)
-    page.show_tier_curve("performance", curve)
-    balanced, performance = page.tier_traces["Balanced"], page.tier_traces["Performance"]
-    assert balanced.opts["pen"].style() == C.Qt.PenStyle.SolidLine
-    assert performance.opts["pen"].style() == C.Qt.PenStyle.CustomDashLine
-    assert performance.zValue() > balanced.zValue()
-    assert page.shared_tier("Performance") == "Balanced"
-    # The live candidate on the same curve is dashed too.
-    page.plot.set_candidate_points(curve, curve_id="c1")
-    page.sync_shared_curves()
-    assert page.plot.candidate_dashed
-    page.plot.set_candidate_points([(850.0, 2600.0), (900.0, 2650.0)], curve_id="c2")
-    page.sync_shared_curves()
-    assert not page.plot.candidate_dashed
+    for tier in ("efficiency", "balanced", "performance"):
+        page.show_tier_curve(tier, curve)
+    traces = list(page.tier_traces.values())
+    assert all(t.opts["pen"].style() == C.Qt.PenStyle.SolidLine for t in traces)
+    assert traces[0].zValue() < traces[1].zValue() < traces[2].zValue()
+    widths = [t.opts["pen"].width() for t in traces]
+    assert widths[0] > widths[1] > widths[2]
+    assert page.shared_tier("Performance") == "Efficiency"
+
+
+def test_table_selection_keeps_all_tier_colours_through_verification_and_finish(page_env):
+    from PySide6 import QtCore as C
+
+    _page_mod, page, _spy, _signals = page_env
+    page.setup()
+    feed(page, "issue109-launch3-resume-complete.jsonl", 44)
+    session = page.session
+    plot = page.plot
+
+    def select_runs():
+        for i, run in enumerate(session.runs.rows):
+            if run.kind == "baseline" or not run.tier:
+                continue
+            page.table.setCurrentCell(i, 1)
+            colour = design.TIER_COLORS[run.tier.title()]
+            assert plot.selection_color == colour
+            assert page.legend.items[-1] == (f"Run {i + 1} (selected)", colour, "selected")
+            for name, trace in page.tier_traces.items():
+                assert trace.opacity() == 1
+                assert trace.opts["pen"].color().name() == design.TIER_COLORS[name].lower()
+                assert trace.opts["pen"].style() == C.Qt.PenStyle.SolidLine
+                if plot._highlight_overlay_curve is not None:
+                    assert trace.zValue() > plot._highlight_overlay_curve.zValue()
+
+    assert session.runs.rows[-1].tier == "performance"
+    select_runs()
+    assert plot.candidate_curve.isVisible() and plot.candidate_curve.opacity() == 1
+    remaining = events("issue109-launch3-resume-complete.jsonl")[44:]
+    for event in remaining:
+        page.engine._scan_event(event)
+        if event["event"] == "probe_start":
+            assert not plot.candidate_curve.isVisible()
+            assert "Live candidate" not in page.legend.labels()
+    exit_scan(page, 0)
+    assert len(page.tier_traces) == 3 and not plot.candidate_curve.isVisible()
+    select_runs()
 
 
 def test_the_empty_runs_card_stays_compact_until_a_scan_runs(page_env, monkeypatch):

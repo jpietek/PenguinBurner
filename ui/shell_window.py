@@ -135,9 +135,9 @@ class ShellWindow(W.QWidget):
         self.header_progress = W.QProgressBar()
         self.header_progress.setObjectName("headerProgress")
         self.header_progress.setRange(0, 100)
-        self.header_progress.setFixedWidth(260)
+        self.header_progress.setMaximumWidth(260)
         self.header_progress.hide()
-        top.addWidget(self.header_progress)
+        top.addWidget(self.header_progress, 1)
         # Page actions are inserted before this divider as pages arrive.
         divider = W.QFrame()
         divider.setObjectName("headerDivider")
@@ -258,6 +258,7 @@ class ShellWindow(W.QWidget):
             scan.busy_changed.connect(page.set_busy)
             # One header Import Afterburner; it lands on Profiles.
             scan.import_requested.connect(profiles.import_afterburner)
+            scan.export_requested.connect(page.export_lact)
             page.status_changed.connect(
                 lambda status: scan.set_other_busy(bool((status or {}).get("busy")))
             )
@@ -338,8 +339,7 @@ class ShellWindow(W.QWidget):
             self.profiles_tab.page.verification_finished(profile_id, False, stopped=True)
 
     def add_header_action(self, widget: W.QWidget) -> None:
-        """A page's header action (Setup, Stop, Import), placed before the
-        divider in the order pages add them."""
+        """Insert header actions before the divider in the order pages add them."""
         layout = self.header_layout
         layout.insertWidget(layout.indexOf(self.header_divider), widget)
 

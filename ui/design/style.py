@@ -106,12 +106,13 @@ def _tab_glyph(painter: G.QPainter, name: str) -> None:
         painter.drawLine(C.QPointF(7, 17.5), C.QPointF(13, 17.5))
         painter.setBrush(painter.pen().color())
         painter.drawRoundedRect(C.QRectF(4.6, 6.1, 5.4, 3.6), 0.8, 0.8)
-    elif name == "import":
-        # A tray with an arrow coming down into it.
+    elif name in ("import", "export"):
+        # Reverse just the arrow above the shared tray.
         painter.drawLine(C.QPointF(10, 3), C.QPointF(10, 12))
+        tip, wing = (12.3, 8.8) if name == "import" else (2.7, 6.2)
         painter.drawPolyline(
             G.QPolygonF(
-                [C.QPointF(6.5, 8.8), C.QPointF(10, 12.3), C.QPointF(13.5, 8.8)]
+                [C.QPointF(6.5, wing), C.QPointF(10, tip), C.QPointF(13.5, wing)]
             )
         )
         painter.drawPolyline(
@@ -656,25 +657,10 @@ def install_theme(app, settings: AppearanceSettings | None = None):
         lambda match: substitutions.get(match[0].lower(), match[0]),
         STYLESHEET,
     )
-    # Full scan includes all three profiles. The active button selects which
-    # profile's settings are visible, independently of that inclusion state.
-    preset_rules = []
-    for tier in ("efficiency", "balanced", "performance"):
-        selector = (
-            f'QPushButton#autoUvPresetButton[presetId="{tier}"][scanIncluded="true"]'
-        )
-        preset_rules.append(f"""
-            {selector} {{background:{COL["control"]}; color:{COL["ink"]}; border-color:{COL["border"]}}}
-            {selector}:hover {{background:{COL["controlHover"]}; border-color:{COL["secondary"]}}}
-            {selector}:checked {{background:{COL["selection"]}; border-color:{COL["accent"]}}}
-            {selector}:focus {{border:2px solid {COL["focus"]}}}
-        """)
-    base += "\n".join(preset_rules)
-    # Scope is a segmented choice, not an action: selected = selection +
-    # accent border, so Start Auto Undervolt stays the dialog's one primary.
+    # Scope and preset select settings. Start stays the only primary action.
     base += f"""
-        QPushButton#autoUvScopeButton:checked {{background:{COL["selection"]}; color:{COL["ink"]}; border-color:{COL["accent"]}}}
-        QPushButton#autoUvScopeButton:checked:hover {{background:{COL["selection"]}; border-color:{COL["focus"]}}}
+        QPushButton#autoUvScopeButton:checked, QPushButton#autoUvPresetButton:checked {{background:{COL["selection"]}; color:{COL["ink"]}; border-color:{COL["accent"]}}}
+        QPushButton#autoUvScopeButton:focus, QPushButton#autoUvPresetButton:focus {{border:2px solid {COL["focus"]}; padding:5px 11px}}
     """
     app.setStyleSheet(focus_visible(base + shell_stylesheet() + control_stylesheet()))
     global _FOCUS_FILTER
@@ -790,16 +776,8 @@ def shell_stylesheet() -> str:
         QFrame#tabStrip{{border-bottom:1px solid {c["divider"]};border-top:1px solid {c["divider"]}}}
         QLabel#statusRunning{{font-weight:{w["semibold"]}}}
         QLabel#statusDetail{{font-size:{t["caption"]}px;color:{c["secondary"]}}}
-        QLabel#pageNote{{color:{c["secondary"]}}}
-        QWidget#shellFooter{{border-top:1px solid {c["divider"]}}}
         QProgressBar#headerProgress{{background:{c["control"]};border:1px solid {c["border"]};border-radius:{r["control"]}px;color:{c["ink"]};font-size:{t["caption"]}px;text-align:center;max-height:16px}}
         QProgressBar#headerProgress::chunk{{background:{c["primary"]};border-radius:{r["control"] - 1}px}}
-        QFrame#scanLogStrip{{background:{c["panel"]};border:1px solid {c["border"]};border-radius:{r["control"]}px}}
-        QLabel#latestLog{{font-size:{t["caption"]}px;color:{c["quiet"]};padding:1px 0}}
-        QPushButton#copyFullLog{{font-size:{t["caption"]}px;color:{c["secondary"]};background:transparent;border:none;border-left:1px solid {c["divider"]};border-radius:0;padding:3px 8px}}
-        QPushButton#copyFullLog:hover{{background:{c["controlHover"]};color:{c["ink"]}}}
-        QPushButton#copyFullLog:focus{{border:2px solid {c["focus"]};padding:1px 6px}}
-        QLabel#curveLegend{{font-size:{t["caption"]}px;color:{c["secondary"]};padding:3px 8px}}
         QPushButton{{padding:6px 12px;background:{c["control"]};border:1px solid {c["border"]};border-radius:{r["control"]}px}}
         QComboBox{{padding:5px 10px;background:{c["control"]};border:1px solid {c["border"]};border-radius:{r["control"]}px}}
         QComboBox:hover{{background:{c["controlHover"]};border-color:{c["quiet"]}}}
@@ -816,9 +794,6 @@ def shell_stylesheet() -> str:
         QToolButton#headerUtility:hover{{background:{c["controlHover"]}}}
         QToolButton#headerUtility:pressed{{background:{c["raised"]}}}
         QFrame#headerDivider{{background:{c["divider"]};border:none}}
-        QPushButton#footerAction{{background:transparent;color:{c["secondary"]};border:1px solid transparent;padding:3px 4px;font-size:{t["caption"]}px}}
-        QPushButton#footerAction:hover{{color:{c["ink"]};background:transparent}}
-        QPushButton#footerAction:focus{{border:2px solid {c["focus"]};padding:2px 3px}}
         QToolButton:focus,QComboBox:focus,QSpinBox:focus,QDoubleSpinBox:focus,QLineEdit:focus,QTableWidget:focus,QListWidget:focus{{border:2px solid {c["focus"]}}}
         QGroupBox{{border-radius:{r["panel"]}px}}
         QMenu{{background:{c["raised"]};border:1px solid {c["border"]};border-radius:{r["control"]}px;padding:4px}}
@@ -855,8 +830,7 @@ def shell_stylesheet() -> str:
         /* ui.theme uses one near-white (#f2f5f2) for both text on a filled
            button and strong text on a surface; the substitution maps it to
            onPrimary, so the surface uses are put back on ink here. */
-        QLabel#aboutTitle,QProgressBar#dependencyProgress,QWidget#overlayConfigPanel QPushButton#overlayEditMetrics:hover{{color:{c["ink"]}}}
-        QLabel#appearancePreviewTitle{{font-size:{t["body"]}px;font-weight:{w["semibold"]}}}
+        QLabel#aboutTitle,QWidget#overlayConfigPanel QPushButton#overlayEditMetrics:hover{{color:{c["ink"]}}}
         QPushButton[segment="true"]{{padding:6px 14px;min-width:56px}}
         QPushButton[segment="true"]:checked{{background:{c["selection"]};color:{c["ink"]};border-color:{c["accent"]};font-weight:{w["semibold"]}}}
         QPushButton[segment="true"]:focus{{padding:5px 13px}}

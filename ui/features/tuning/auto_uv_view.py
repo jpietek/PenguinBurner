@@ -93,6 +93,7 @@ class AutoUvView(W.QWidget):
     table. Subclasses own ``setup``, ``stop`` and what the view shows."""
 
     import_requested = C.Signal()
+    export_requested = C.Signal()
 
     def __init__(self, lanes: MeasurementLanes, subtitle: str = ""):
         super().__init__()
@@ -107,6 +108,9 @@ class AutoUvView(W.QWidget):
         self.setup_button = button("Setup Auto Undervolt", self.setup, "setupScan")
         self.stop_button = button("Stop", self.stop)
         self.import_button = button("Import Afterburner", self.import_requested.emit)
+        self.export_button = button("Export LACT", self.export_requested.emit)
+        self.export_button.setToolTip("Choose one saved profile to export as a LACT config.yaml")
+        self.header_actions = (self.setup_button, self.stop_button, self.import_button, self.export_button)
 
         # Card 1: status, tier strip, then plot | log.
         self.scan_card = W.QFrame()
@@ -285,7 +289,7 @@ class AutoUvView(W.QWidget):
         announcement = getattr(G, "QAccessibleAnnouncementEvent", None)
         if announcement:
             G.QAccessible.updateAccessibility(announcement(self.copy_button, message))
-        C.QTimer.singleShot(1400, lambda: self.copy_button.setText("Copy logs"))
+        C.QTimer.singleShot(1400, self.copy_button, lambda: self.copy_button.setText("Copy logs"))
 
     def show_stage(self, *, title: str, tone: str, candidate: str, detail: str,
                    detail_tooltip: str = "") -> None:
@@ -296,10 +300,11 @@ class AutoUvView(W.QWidget):
         self.stage_detail.setText(detail)
         self.stage_detail.setToolTip(detail_tooltip or detail)
 
-    def show_actions(self, *, busy: bool, stopping: bool, import_ready: bool) -> None:
-        self.setup_button.setEnabled(not busy)
+    def show_actions(self, *, ready: bool, busy: bool, stopping: bool) -> None:
+        self.setup_button.setEnabled(ready)
         self.stop_button.setEnabled(busy and not stopping)
-        self.import_button.setEnabled(not busy and import_ready)
+        self.import_button.setEnabled(ready)
+        self.export_button.setEnabled(ready)
 
     def show_log_state(self) -> None:
         count = len(self.log_lines)

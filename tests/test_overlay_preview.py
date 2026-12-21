@@ -7,23 +7,19 @@ the overlay is switched off.
 
 from __future__ import annotations
 
-import os
-
 import pytest
 
 from overlay.config import OverlayConfig
 from overlay.overlay_text import SAMPLE_OVERLAY_VALUES
 
+pytestmark = pytest.mark.usefixtures("qapp")
+
 
 def _preview():
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
     from PySide6 import QtCore, QtGui, QtWidgets
 
     from ui.components.overlay_preview import overlay_preview_class
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
     return overlay_preview_class(QtCore, QtGui, QtWidgets)()
 
 
@@ -134,15 +130,11 @@ def test_a_disabled_overlay_paints_only_the_stand_in_frame() -> None:
 def test_the_overlay_tab_can_switch_the_overlay_on(tmp_path) -> None:
     """The master switch lived only on the Game Library row and in the CLI, so
     this tab could show an empty preview with no way to explain or fix it."""
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
     from PySide6 import QtCore, QtWidgets
 
     from overlay.config import load_overlay_config
     from ui.components.overlay_config import OverlayConfigPanel
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    _ = app
     config_path = tmp_path / "overlay.toml"
     panel = OverlayConfigPanel(
         QtCore=QtCore, QtWidgets=QtWidgets, config_path=config_path

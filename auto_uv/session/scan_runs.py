@@ -25,6 +25,7 @@ class ScanRun:
     progress: dict = field(default_factory=dict)
     oc: tuple[int, int] | None = None
     restored: bool = False
+    tier: str | None = None
 
     @property
     def key(self) -> tuple[str, str]:

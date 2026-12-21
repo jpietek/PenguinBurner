@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import replace
 
 import pytest
@@ -26,15 +25,12 @@ from overlay.style import (
 
 
 @pytest.fixture
-def panel_factory(tmp_path, monkeypatch):
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
+def panel_factory(tmp_path, monkeypatch, qapp):
     from PySide6 import QtCore, QtGui, QtWidgets
 
     from ui.components import overlay_config
     from ui.styles import STYLESHEET
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     monkeypatch.setattr(overlay_config, "read_overlay_state", lambda: {})
     panels = []
 
@@ -50,18 +46,11 @@ def panel_factory(tmp_path, monkeypatch):
         panel.timer.stop()
         panel.widget.resize(1430, 790)
         panel.widget.show()
-        app.processEvents()
+        qapp.processEvents()
         panels.append(panel)
         return panel
 
-    yield create
-
-    for panel in panels:
-        panel.timer.stop()
-        panel.widget.close()
-        panel.widget.deleteLater()
-    app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
-    app.processEvents()
+    return create
 
 
 def _settle_layout():

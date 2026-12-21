@@ -54,7 +54,8 @@ def test_qt_accepts_the_stylesheet(qapp) -> None:
     assert not parse_failures, parse_failures
 
 
-def test_checked_scope_buttons_look_selected(qapp) -> None:
+@pytest.mark.parametrize("name", ["autoUvScopeButton", "autoUvPresetButton"])
+def test_checked_tuning_buttons_look_selected(qapp, name) -> None:
     """A checked option in an exclusive group must not render like an unchecked one."""
     from ui.qt import import_qt
 
@@ -68,7 +69,7 @@ def test_checked_scope_buttons_look_selected(qapp) -> None:
     buttons = []
     for checked in (True, False):
         button = QtWidgets.QPushButton("Option")
-        button.setObjectName("autoUvScopeButton")
+        button.setObjectName(name)
         button.setCheckable(True)
         button.setChecked(checked)
         layout.addWidget(button)
