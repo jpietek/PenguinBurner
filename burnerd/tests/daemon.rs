@@ -4,7 +4,7 @@
 //! A stub `python3` script stands in for the Auto-UV scan child. Its behavior is
 //! selected by env the daemon inherits and forwards to the child.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -108,13 +108,23 @@ impl Daemon {
     }
 
     fn wait_for_socket(&self) {
-        for _ in 0..200 {
-            if self.socket.exists() {
-                return;
+        // bind creates the path before listen can accept a connection. Probe
+        // readiness only during startup so later connection failures stay visible.
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while let Err(err) = UnixStream::connect(&self.socket) {
+            if !matches!(
+                err.kind(),
+                ErrorKind::NotFound | ErrorKind::ConnectionRefused
+            ) || Instant::now() >= deadline
+            {
+                panic!(
+                    "daemon socket {} was not ready: {err}\n{}",
+                    self.socket.display(),
+                    self.stderr_log()
+                );
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        panic!("socket was not created: {}", self.socket.display());
     }
 
     fn connect(&self) -> UnixStream {
@@ -1119,7 +1129,7 @@ fn verification_streams_frames_and_builds_the_exact_argv() {
     assert_eq!(frames[3]["control"], "finished");
     assert_eq!(frames[3]["exit_code"], 0);
 
-    // The exact argv of `ui/commands.py::profile_verify_command`, with the
+    // The exact argv of `runtime/daemon_commands.py::profile_verify_command`, with the
     // daemon-owned stop-request file appended last.
     let argv: Value = serde_json::from_str(&std::fs::read_to_string(&argv_file).unwrap()).unwrap();
     assert_eq!(

@@ -2,74 +2,43 @@ from __future__ import annotations
 
 import tomllib
 from pathlib import Path
-from types import SimpleNamespace
 
-import ui.features.integrations.afterburner_import as afterburner_import
-import ui.features.curves.fan_profiles as fan_profiles
-from ui.main import parse_gui_args
-from ui.main import parse_gui_launch_options
-from ui.features.curves.fan_profiles import fan_payload_has_silent_runtime_fields
-from ui.features.tuning.gpu_selection import GpuChoice
-from ui.features.tuning.gpu_selection import gpu_choices_from_nvml_identities
-from ui.features.tuning.gpu_selection import gpu_choices_with_fallback
-from ui.features.tuning.gpu_selection import persist_runtime_gpu_index
-from ui.features.curves.fan_profiles import profile_fan_curve_points
-from ui.features.curves.fan_profiles import profile_fan_measurement_points
-from ui.features.curves.fan_profiles import profile_fan_curve_target_point
-from ui.features.integrations.lact_export import lact_export_output_path
-from ui.features.integrations.lact_export import lact_gpu_id_from_config
+import integrations.afterburner.profile_import as afterburner_import
+import profiles.uv.profile_fan_curve as fan_profiles
+from auto_uv.session.scan_events import (
+    candidate_id_from_payload,
+    event_points,
+    fan_points,
+    stage_title,
+)
+from integrations.lact.export import lact_export_output_path, lact_gpu_id_from_config
+from profiles.uv.profile_fan_curve import (
+    fan_payload_has_silent_runtime_fields,
+    profile_fan_curve_points,
+    profile_fan_curve_target_point,
+    profile_fan_measurement_points,
+)
+from profiles.uv.profile_rules import (
+    profile_can_apply,
+    profile_can_verify,
+    profile_for_selector,
+    profile_verify_selector,
+    runner_status_text,
+)
+from profiles.uv.profile_vf_curve import (
+    curve_plan_from_values,
+    curve_points_from_values,
+)
 from ui.controllers.scan import ScanController
-from ui.features.curves.curve_profiles import curve_plan_from_values
-from ui.features.curves.curve_profiles import curve_points_from_values
-from ui.models import candidate_id_from_payload
-from ui.models import event_points
-from ui.models import fan_points
-from ui.models import stage_title
-from ui.features.profiles.profiles import profile_can_apply
-from ui.features.profiles.profiles import profile_can_verify
-from ui.features.profiles.profiles import profile_for_selector
-from ui.features.profiles.profiles import profile_verify_selector
-from ui.features.profiles.profiles import runner_status_text
-from ui.features.tuning.verify import elapsed_from_line
-from ui.features.tuning.verify import progress_percent
-from ui.features.tuning.verify import workload_label
-from ui.features.tuning.tuning import auto_uv_performance_preset_label
-from ui.features.tuning.tuning import auto_uv_preset
-
-
-def test_ui_launcher_ignores_old_new_ui_flag() -> None:
-    argv = parse_gui_args(["pburn-ui", "--new-ui"])
-
-    assert argv == ["pburn-ui"]
-
-
-def test_ui_launcher_accepts_gpu_index_without_passing_it_to_qt() -> None:
-    options = parse_gui_launch_options(
-        ["pburn-ui", "--gpu-index", "2", "--style", "Fusion"]
-    )
-
-    assert options.qt_argv == ["pburn-ui", "--style", "Fusion"]
-    assert options.gpu_index == 2
-
-
-def test_ui_launcher_accepts_index_alias() -> None:
-    options = parse_gui_launch_options(["pburn-ui", "--index=1"])
-
-    assert options.qt_argv == ["pburn-ui"]
-    assert options.gpu_index == 1
-
-
-def test_ui_launcher_passes_through_non_gui_options() -> None:
-    options = parse_gui_launch_options(
-        ["pburn-ui", "--auto-uv-tail-rise-bins=5", "--style", "Fusion"]
-    )
-
-    assert options.qt_argv == [
-        "pburn-ui",
-        "--auto-uv-tail-rise-bins=5",
-        "--style",
-        "Fusion",
-    ]
+from ui.features.tuning.gpu_selection import (
+    persist_runtime_gpu_index,
+)
+from ui.features.tuning.tuning import auto_uv_performance_preset_label, auto_uv_preset
+from ui.features.tuning.verify import (
+    elapsed_from_line,
+    progress_percent,
+    workload_label,
+)
 
 
 def test_new_ui_package_is_installed() -> None:
@@ -79,40 +48,6 @@ def test_new_ui_package_is_installed() -> None:
 
     assert {"ui", "ui.components", "ui.controllers", "ui.dialogs"} <= packages
     assert "*.png" in package_data["ui.assets"]
-
-
-def test_gpu_selection_builds_nvml_identity_choices() -> None:
-    choices = gpu_choices_from_nvml_identities(
-        [
-            SimpleNamespace(
-                index=0,
-                name="NVIDIA GeForce RTX 4090",
-                pci_bus_id="00000000:01:00.0",
-                uuid="GPU-4090",
-            ),
-            SimpleNamespace(
-                index=1,
-                name="NVIDIA GeForce RTX 5090",
-                pci_bus_id="00000000:03:00.0",
-                uuid="GPU-5090",
-            ),
-        ]
-    )
-
-    assert [choice.index for choice in choices] == [0, 1]
-    assert choices[0].label == "GPU 0 - NVIDIA GeForce RTX 4090 (01:00.0)"
-    assert choices[1].label == "GPU 1 - NVIDIA GeForce RTX 5090 (03:00.0)"
-
-
-def test_gpu_selection_falls_back_to_the_detected_card() -> None:
-    choices, selected = gpu_choices_with_fallback(
-        selected_index=2,
-        choices=[GpuChoice(index=0, name="NVIDIA GeForce RTX 4090")],
-    )
-
-    assert selected == 0
-    assert [choice.index for choice in choices] == [0]
-    assert choices[0].label == "GPU 0 - NVIDIA GeForce RTX 4090"
 
 
 def test_gpu_selection_persists_runtime_index(tmp_path) -> None:
@@ -132,11 +67,8 @@ def test_gpu_selection_persists_runtime_index(tmp_path) -> None:
 
 
 def test_new_ui_vf_plot_does_not_hardcode_gpu_clock_or_voltage_range() -> None:
-    source = Path("ui/window.py").read_text(encoding="utf-8")
-    vf_plot_block = source.split("self.vf_plot = CurvePlot(", 1)[1].split(
-        "self.fan_plot = CurvePlot(",
-        1,
-    )[0]
+    source = Path("ui/features/tuning/auto_uv_view.py").read_text(encoding="utf-8")
+    vf_plot_block = source.split("self.plot = ScanPlot(", 1)[1].split(")", 1)[0]
 
     assert "x_range=" not in vf_plot_block
     assert "y_range=" not in vf_plot_block

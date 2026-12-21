@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import replace
 
 import pytest
@@ -26,15 +25,12 @@ from overlay.style import (
 
 
 @pytest.fixture
-def panel_factory(tmp_path, monkeypatch):
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    pytest.importorskip("PySide6")
+def panel_factory(tmp_path, monkeypatch, qapp):
     from PySide6 import QtCore, QtGui, QtWidgets
 
     from ui.components import overlay_config
     from ui.styles import STYLESHEET
 
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     monkeypatch.setattr(overlay_config, "read_overlay_state", lambda: {})
     panels = []
 
@@ -50,18 +46,11 @@ def panel_factory(tmp_path, monkeypatch):
         panel.timer.stop()
         panel.widget.resize(1430, 790)
         panel.widget.show()
-        app.processEvents()
+        qapp.processEvents()
         panels.append(panel)
         return panel
 
-    yield create
-
-    for panel in panels:
-        panel.timer.stop()
-        panel.widget.close()
-        panel.widget.deleteLater()
-    app.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
-    app.processEvents()
+    return create
 
 
 def _settle_layout():
@@ -187,6 +176,7 @@ def test_the_last_metric_cannot_be_deselected_in_the_inline_editor(
 
     assert panel.item_checkboxes["base_fps"].isChecked()
     assert load_overlay_config(panel.config_path).enabled_item_ids == ("base_fps",)
+    assert panel.status_label.text() == "Keep at least one overlay item enabled."
     assert panel.section_count_labels["Frame rate"].text() == "1 selected"
     panel.section_edit_buttons["Frame rate"].click()
     assert not panel.item_rows["base_fps"].isHidden()
@@ -296,6 +286,7 @@ def test_external_config_refresh_updates_controls_without_writing_or_closing_edi
     panel.refresh_preview()
 
     assert panel.config == load_overlay_config(panel.config_path)
+    assert panel.position_combo.currentText() == "Bottom left"
     assert panel.enabled_switch.isChecked()
     assert panel.scale_slider.value() == OVERLAY_SCALE_OPTIONS.index(2.0)
     assert panel.scale_value_label.text() == "200%"
@@ -400,8 +391,8 @@ def test_full_labels_and_scale_use_the_shared_game_library_preference_cards(
 
     panel = panel_factory()
     headings = {
-        label.property("headingText")
-        for label in panel.widget.findChildren(QtWidgets.QLabel, "prefGroupHeading")
+        label.text()
+        for label in panel.widget.findChildren(QtWidgets.QLabel, "cardHeading")
     }
     assert headings == {"Appearance", "Behaviour"} | {
         title for title, _items in OVERLAY_ITEM_SECTIONS

@@ -47,7 +47,7 @@ def test_bridge_keeps_nr_and_reflex_in_same_session(monkeypatch, tmp_path):
     assert all(s["session_id"] == "700" and s["pid"] == 42 for s in samples)
 
 
-def test_nr_gui_toggle_persists_and_drives_independent_capture(tmp_path, monkeypatch):
+def test_nr_gui_toggle_persists_and_drives_independent_capture(tmp_path, monkeypatch, qapp):
     from PySide6 import QtCore, QtWidgets
 
     from overlay import launcher
@@ -56,14 +56,12 @@ def test_nr_gui_toggle_persists_and_drives_independent_capture(tmp_path, monkeyp
     from overlay.overlay_text import format_overlay_item
     from ui.components.overlay_config import OverlayConfigPanel
 
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     path = tmp_path / "overlay.toml"
     panel = OverlayConfigPanel(QtCore=QtCore, QtWidgets=QtWidgets, config_path=path)
     checkbox = panel.item_checkboxes["nr_gpu_ms"]
     assert METRICS["nr_gpu_ms"].label == "DLSS 5 neural rendering GPU time"
     checkbox.setChecked(True)
-    app.processEvents()
+    qapp.processEvents()
     assert "nr_gpu_ms" in load_overlay_config(path).enabled_item_ids
     assert format_overlay_item("nr_gpu_ms", {"nr_gpu_ms": "2.20"}) == "dlss5 nr 2.20 ms"
     assert format_overlay_item("nr_gpu_ms", {}) == "dlss5 nr -"
@@ -75,7 +73,7 @@ def test_nr_gui_toggle_persists_and_drives_independent_capture(tmp_path, monkeyp
     assert len(configured) == 1
     assert launcher.DISPLAY_LATENCY_ENV not in env
     checkbox.setChecked(False)
-    app.processEvents()
+    qapp.processEvents()
     launcher.configure_penguin_burner_environment(env)
     assert env["PENGUIN_BURNER_NR_TIMING"] == "0"
     assert len(configured) == 1

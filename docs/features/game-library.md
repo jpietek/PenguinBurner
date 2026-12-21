@@ -62,6 +62,11 @@ first and games without recorded play activity last. You can also sort by
 launcher, name, most played, or recently installed. **Rescan** refreshes
 discovery without clearing settings. Scans and bulk writes run in the background.
 
+For a wrapped game using **Adaptive** or a fixed tier, leave **Capture telemetry**
+on under **In game**. Open [**Perf Profile**](game-perf-profile.md) beside
+**Play** to review FPS, 1% lows, frametimes and hardware readings from the
+current or most recent recorded session.
+
 The **All games** menu enables or disables wrapping, or shows or hides overlays
 for enabled games across all four integrations, including native and Flatpak
 launcher installations. Bulk enable preserves saved modes and overlay choices; new games default to overlay off.

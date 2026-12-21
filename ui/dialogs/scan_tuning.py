@@ -29,6 +29,7 @@ from .form_rows import (
     add_form_row,
     dialog_form_layout,
     install_spinbox_enter_commit_filter,
+    layout_settings_dialog,
     wrapped_tooltip,
 )
 
@@ -51,16 +52,8 @@ def select_scan_tuning(
     gpu_index: int | None = None,
 ) -> dict | None:
     dialog = QtWidgets.QDialog(parent)
-    dialog.setWindowTitle("Automatic undervolt behavior")
-    layout = QtWidgets.QVBoxLayout(dialog)
-    layout.setContentsMargins(18, 16, 18, 16)
-    layout.setSpacing(8)
-
-    purpose = QtWidgets.QLabel(GPU_UNDERVOLTING_PURPOSE_TEXT)
-    purpose.setObjectName("purposeText")
-    purpose.setWordWrap(True)
-    purpose.setContentsMargins(0, 0, 0, 0)
-    purpose.setAlignment(qt_flags(QtCore.Qt, "AlignmentFlag", "AlignLeft", "AlignTop"))
+    dialog.setWindowTitle("Setup Auto Undervolt")
+    dialog.setWhatsThis(GPU_UNDERVOLTING_PURPOSE_TEXT)
 
     gpu_choices, selected_gpu_index = gpu_choices_with_fallback(
         selected_index=gpu_index
@@ -83,8 +76,6 @@ def select_scan_tuning(
     gpu_combo = QtWidgets.QComboBox()
     gpu_combo.setObjectName("gpuSelector")
     gpu_combo.setMinimumWidth(360)
-    size_adjust_policy = getattr(QtWidgets.QComboBox, "SizeAdjustPolicy", QtWidgets.QComboBox).AdjustToContents
-    gpu_combo.setSizeAdjustPolicy(size_adjust_policy)
     for choice in gpu_choices:
         gpu_combo.addItem(choice.label, int(choice.index))
     gpu_combo.setEnabled(len(gpu_choices) > 1)
@@ -95,7 +86,7 @@ def select_scan_tuning(
     gpu_group = QtWidgets.QGroupBox("GPU")
     gpu_group.setObjectName("gpuSelectionGroup")
     gpu_layout = dialog_form_layout(QtCore=QtCore, QtWidgets=QtWidgets)
-    gpu_layout.setContentsMargins(14, 18, 14, 12)
+    gpu_layout.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
     gpu_group.setLayout(gpu_layout)
     add_form_row(
         QtCore=QtCore,
@@ -131,7 +122,6 @@ def select_scan_tuning(
     scope_group = QtWidgets.QGroupBox("Scan scope")
     scope_group.setObjectName("autoUvScanScopeGroup")
     scope_layout = QtWidgets.QHBoxLayout(scope_group)
-    scope_layout.setContentsMargins(14, 18, 14, 12)
     scope_layout.setSpacing(10)
     scope_button_group = QtWidgets.QButtonGroup(dialog)
     scope_button_group.setExclusive(True)
@@ -165,7 +155,6 @@ def select_scan_tuning(
     )
     for scope_button in (full_scan_button, selected_profile_button):
         scope_button.setAutoDefault(False)
-        scope_button.setDefault(False)
         scope_button.setToolTipDuration(20000)
         scope_button_group.addButton(scope_button)
         scope_layout.addWidget(scope_button, 1)
@@ -180,7 +169,6 @@ def select_scan_tuning(
     preset_group = QtWidgets.QGroupBox("Auto-UV preset")
     preset_group.setObjectName("autoUvPresetGroup")
     preset_layout = QtWidgets.QHBoxLayout(preset_group)
-    preset_layout.setContentsMargins(14, 18, 14, 12)
     preset_layout.setSpacing(12)
     preset_layout.addWidget(
         _bias_icon(
@@ -194,7 +182,7 @@ def select_scan_tuning(
 
     preset_buttons_layout = QtWidgets.QHBoxLayout()
     preset_buttons_layout.setContentsMargins(0, 0, 0, 0)
-    preset_buttons_layout.setSpacing(0)
+    preset_buttons_layout.setSpacing(4)
     preset_button_group = QtWidgets.QButtonGroup(dialog)
     preset_button_group.setExclusive(True)
     preset_buttons = {}
@@ -226,9 +214,7 @@ def select_scan_tuning(
         button.setObjectName("autoUvPresetButton")
         button.setCheckable(True)
         button.setAutoDefault(False)
-        button.setDefault(False)
         button.setProperty("presetId", preset.preset_id)
-        button.setProperty("scanIncluded", "false")
         button.setToolTip(wrapped_tooltip(preset_tooltips[preset.preset_id]))
         button.setToolTipDuration(20000)
         preset_button_group.addButton(button)
@@ -266,8 +252,6 @@ def select_scan_tuning(
     advanced_group = QtWidgets.QGroupBox("Advanced")
     advanced_group.setObjectName("advancedTuningGroup")
     advanced_layout = QtWidgets.QVBoxLayout(advanced_group)
-    advanced_layout.setContentsMargins(18, 28, 18, 16)
-    advanced_layout.setSpacing(10)
 
     # Every profile owns the same Advanced controls. The pages stay editable
     # in both scopes: a full scan runs all three profiles, each with the
@@ -626,8 +610,6 @@ def select_scan_tuning(
                 f"{sequence_prefix}{preset_labels[preset_id]}\n"
                 f"~{minimum}-{maximum} min scan"
             )
-            button.style().unpolish(button)
-            button.style().polish(button)
         preset_sequence_note.setText(
             "Full scan order: Efficiency → Balanced → Performance — "
             "click a profile to tune its settings."
@@ -652,20 +634,19 @@ def select_scan_tuning(
     sync_scan_scope()
     sync_gpu_dependent_defaults()
 
-    buttons = QtWidgets.QDialogButtonBox()
-    role_enum = getattr(
-        QtWidgets.QDialogButtonBox, "ButtonRole", QtWidgets.QDialogButtonBox
-    )
-    standard_enum = getattr(
-        QtWidgets.QDialogButtonBox,
-        "StandardButton",
-        QtWidgets.QDialogButtonBox,
-    )
+    form_body = QtWidgets.QWidget()
+    groups = QtWidgets.QVBoxLayout(form_body)
+    groups.setContentsMargins(0, 0, 0, 0)
+    groups.setSpacing(8)
+    for group in (gpu_group, scope_group, preset_group, advanced_group):
+        group.layout().setContentsMargins(14, 6, 14, 10)
+        groups.addWidget(group)
+    groups.addStretch()
+
+    buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Cancel)
     start_button = buttons.addButton(
-        "Start Auto Undervolt",
-        role_enum.AcceptRole,
+        "Start Auto Undervolt", QtWidgets.QDialogButtonBox.ButtonRole.AcceptRole
     )
-    buttons.addButton(standard_enum.Cancel)
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     start_button.setToolTip(
@@ -675,28 +656,13 @@ def select_scan_tuning(
     start_button.setEnabled(bool(gpu_choices))
     for group in (scope_group, preset_group, advanced_group):
         group.setEnabled(bool(gpu_choices))
-    commit_spinboxes = []
-    for preset_id in _PRESET_ORDER:
-        controls = tier_controls[preset_id]
-        commit_spinboxes.extend(
-            controls[key]
-            for key in ("target_voltage", "target_clock", "memory", "power_spin")
-        )
+    layout_settings_dialog(dialog, form_body, buttons, QtWidgets=QtWidgets, width=860)
     install_spinbox_enter_commit_filter(
         QtCore=QtCore,
         QtWidgets=QtWidgets,
         parent=dialog,
-        spinboxes=commit_spinboxes,
+        spinboxes=dialog.findChildren(QtWidgets.QSpinBox),
     )
-
-    layout.addWidget(purpose)
-    layout.addWidget(gpu_group)
-    layout.addWidget(scope_group)
-    layout.addWidget(preset_group)
-    layout.addWidget(advanced_group)
-    layout.addWidget(buttons)
-    dialog.setMinimumWidth(860)
-    dialog.resize(860, dialog.sizeHint().height())
     if dialog.exec() != QtWidgets.QDialog.Accepted or not gpu_choices:
         return None
 

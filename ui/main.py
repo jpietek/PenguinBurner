@@ -13,7 +13,6 @@ from .qt import (
     import_qt,
     prepare_desktop_scale_env,
 )
-from .window import MainWindow
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +31,7 @@ def parse_gui_launch_options(argv: list[str] | None = None) -> GuiLaunchOptions:
     while index < len(raw):
         arg = raw[index]
         if arg == "--new-ui":
+            # Accepted from shortcuts made when the new window was opt-in.
             index += 1
             continue
         if arg in {"--gpu-index", "--index"}:
@@ -53,10 +53,7 @@ def parse_gui_launch_options(argv: list[str] | None = None) -> GuiLaunchOptions:
         else:
             qt_argv.append(arg)
         index += 1
-    return GuiLaunchOptions(
-        qt_argv=qt_argv,
-        gpu_index=gpu_index,
-    )
+    return GuiLaunchOptions(qt_argv=qt_argv, gpu_index=gpu_index)
 
 
 def parse_gui_args(argv: list[str] | None = None) -> list[str]:
@@ -101,15 +98,17 @@ def run(argv: list[str] | None = None) -> int:
         app.setWindowIcon(icon)
     apply_desktop_font_settings(app, QtGui)
     apply_dark_palette(app, QtGui)
-    window = MainWindow(
-        qt_modules,
-        gpu_index=launch_options.gpu_index,
-    )
-    icon = application_icon(QtGui)
+    window = _open_window(app, launch_options.gpu_index)
     if not icon.isNull():
-        window.window.setWindowIcon(icon)
+        window.setWindowIcon(icon)
     window.show()
     return int(app.exec())
+
+
+def _open_window(app, gpu_index: int | None):
+    from .shell_window import open_shell_window
+
+    return open_shell_window(app, gpu_index=gpu_index)
 
 
 def main(argv: list[str] | None = None) -> int:

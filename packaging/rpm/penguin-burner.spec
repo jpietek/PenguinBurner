@@ -1,5 +1,5 @@
 Name:           penguin-burner
-Version:        0.8.6
+Version:        0.9.0
 Release:        1%{?dist}
 Summary:        Automatic NVIDIA GPU undervolting, overclocking, and per-game tuning
 
@@ -140,6 +140,10 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/io.github.jpietek.Pen
 %{_datadir}/penguin-burner/penguin_burner.sh
 
 %changelog
+* Mon Dec 21 2026 PenguinBurner contributors <noreply@github.com> - 0.9.0-1
+- Redesign the Qt interface and add per-game telemetry history.
+- Fix NVIDIA profile export for LACT's version 7 format.
+
 * Mon Nov 23 2026 PenguinBurner contributors <noreply@github.com> - 0.8.6-1
 - Update to 0.8.6.
 
