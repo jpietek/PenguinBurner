@@ -2,3 +2,4 @@
 - Game Library’s Perf Profile opens a game’s recorded frametimes, FPS, 1% lows and hardware telemetry, including its last archived session.
 - Assign verified tiers in Profiles. Choose Adaptive and set the target FPS for each game in Game Library.
 - Game Library recognizes launcher icons from more desktop and Flatpak installations.
+- LACT exports now use the version 7 format for NVIDIA clock offsets. The export sets the administrator group to `wheel` or `sudo` so group members can connect.

@@ -56,11 +56,24 @@ Hardware writes use the root daemon; verification runs as your regular user.
 
 ## LACT export
 
-Choose **Export LACT** and review the generated file. Enable **Silent fan
-curve** before export if LACT should manage the fan settings too. To install it:
+Right-click a verified NVIDIA profile and choose **Export LACT**. Enable
+**Silent fan curve** first to include the saved fan settings. Choose a writable
+folder. PenguinBurner reads the first GPU ID from the folder's `config.yaml`
+or, if needed, from `/etc/lact/config.yaml`. The export replaces the folder's
+`config.yaml`, so back up any existing file first.
+
+The export uses LACT's version 7 format. Each point in `nvidia_gpu_vf_curve`
+stores a signed `clockspeed_offset` in MHz and a voltage in mV. Check the GPU
+ID and make sure your account belongs to `daemon.admin_group`. PenguinBurner
+selects `wheel` first, then `sudo`. If neither exists, set the group manually
+before installing the file.
+
+To switch GPU control to LACT, first stop PenguinBurner from managing that GPU.
+Back up the system LACT configuration, then run these commands from the export
+folder.
 
 ```bash
-sudo install -m 0644 lact-config.yaml /etc/lact/config.yaml
+sudo install -m 0644 config.yaml /etc/lact/config.yaml
 sudo systemctl restart lactd
 ```
 
