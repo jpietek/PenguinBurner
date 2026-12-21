@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 import pytest
+from daemon_process import wait_for_daemon_socket
 
 import runtime.daemon_client as daemon_client
 from drivers.nvidia.daemon_gpu import DaemonGpuClient
@@ -35,7 +36,6 @@ from drivers.nvidia.hidden_nvapi_vf import (
     HiddenNvapiVfCurveReader,
 )
 from runtime.support.vf_curve_plan import apply_plan
-
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -96,21 +96,6 @@ class DaemonHandle:
         return self.home / ".config" / "PenguinBurner" / "profile-verify-stop-requested"
 
 
-def _wait_for_socket(handle: DaemonHandle) -> None:
-    for _ in range(250):
-        if handle.socket_path.exists():
-            return
-        if handle.proc.poll() is not None:
-            log_text = Path(handle.log.name).read_text(
-                encoding="utf-8", errors="replace"
-            )
-            raise AssertionError(
-                f"daemon exited early (rc={handle.proc.returncode}):\n{log_text}"
-            )
-        time.sleep(0.02)
-    raise AssertionError(f"socket was not created: {handle.socket_path}")
-
-
 @pytest.fixture
 def make_daemon(tmp_path, monkeypatch, write_desktop_rtd3_tree):
     """Start a fresh Rust daemon with the mock-GPU RPC seam enabled.
@@ -164,7 +149,7 @@ def make_daemon(tmp_path, monkeypatch, write_desktop_rtd3_tree):
         )
         handle = DaemonHandle(proc, socket_path, home, log)
         handles.append(handle)
-        _wait_for_socket(handle)
+        wait_for_daemon_socket(proc, socket_path, Path(log.name))
         # Route the drivers' daemon-client wrappers at this daemon.
         monkeypatch.setenv(daemon_client.DAEMON_SOCKET_ENV, str(socket_path))
         return handle
