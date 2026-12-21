@@ -7,10 +7,16 @@ import sys
 import threading
 
 import pytest
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication
 
 from runtime.daemon_client import amd_status
-from ui.features.tuning.radeon_scan import RadeonScanDialog, _check_summary, _verified_result
+from ui.features.tuning.radeon_scan import (
+    RadeonScanDialog,
+    _check_summary,
+    _report_path,
+    _verified_result,
+)
 
 
 @pytest.fixture
@@ -106,6 +112,7 @@ def test_setup_scan_targets_selected_card_and_stops_gracefully(
     assert not dialog.output.isVisible()
     assert dialog.profile.currentData() == "efficiency" and not dialog.boost.isVisible()
     dialog.profile.setCurrentIndex(dialog.profile.findData("performance"))
+    assert "25 mV lower" in dialog.plan.text() and "HTML report" in dialog.plan.text()
     assert dialog.boost.isVisible() and dialog.boost.value() == 259
     assert not dialog.tune_vram.isChecked() and not dialog.vram_boost.isVisible()
     dialog.tune_vram.click()
@@ -208,6 +215,12 @@ def test_no_gpu_keeps_both_scan_paths_closed(qtbot, offline_auto_uv, monkeypatch
 def test_report_preserves_verified_or_failed_run_after_refresh(
     qtbot, monkeypatch, tmp_path, status_socket, exit_code
 ):
+    monkeypatch.setattr("ui.features.tuning.radeon_scan.default_user_config_dir", lambda: tmp_path)
+    html = tmp_path / "debug-logs/amd-scan-example.html"
+    html.parent.mkdir()
+    html.write_text("<title>Example</title>")
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toLocalFile()) or True)
     status_socket["cards"] = status_socket["cards"][1:]
     card = status_socket["cards"][0]
     child = tmp_path / "pburn-cli"
@@ -221,6 +234,7 @@ def test_report_preserves_verified_or_failed_run_after_refresh(
         "verification": "both",
         "restored_offset_mv": -5,
         "final_sclk_max_mhz": 2500,
+        "html_report": "amd-scan-example.html",
     }
     child.write_text(
         f"#!{sys.executable}\nimport sys\n"
@@ -246,13 +260,14 @@ def test_report_preserves_verified_or_failed_run_after_refresh(
     dialog.start_button.click()
     qtbot.waitUntil(lambda: dialog.process is None)
     if exit_code:
+        assert not dialog.open_report.isVisible()
         assert "failed (exit code 7)" in dialog.outcome_label.text()
         status_socket["cards"] = []
         dialog.refresh_cards()
         assert not dialog.start_button.isEnabled() and dialog.copy_button.isEnabled()
     else:
         assert (
-            "Performance verified at -10 mV and 2500 MHz core (+9 MHz) with OpenCL and Quake II RTX"
+            "Performance verified at -10 mV and 2500 MHz core ceiling (+9 MHz) with OpenCL and Quake II RTX"
             in dialog.outcome_label.text()
         )
     dialog.copy_button.click()
@@ -263,6 +278,15 @@ def test_report_preserves_verified_or_failed_run_after_refresh(
     assert "Starting voltage offset, core ceiling and VRAM ceiling restored" in report
     if not exit_code:
         assert "Verified VRAM ceiling 1043 MHz (+43 driver MHz)" in report
+        assert "debug-logs/amd-scan-example.html" in report
+        qtbot.waitUntil(lambda: dialog.open_report.visibleRegion().boundingRect().height() == dialog.open_report.height())
+        assert opened == []
+        dialog.open_report.click()
+        assert opened == [str(html)]
+        assert _report_path({"html_report": "amd-scan-x/../amd-scan-example.html"}) is None
+        link = html.with_name("amd-scan-link.html")
+        link.symlink_to(html)
+        assert _report_path({"html_report": link.name}) is None
 
 
 def test_missing_clock_candidate_reports_only_checked_phases():
@@ -520,7 +544,7 @@ def test_chained_result_reports_the_calibration_stage():
         plain + "\nFive-point calibration on top: Efficiency references "
         "743.75, 850, 950, 1050, 1200 mV (temporary; restored after the scan)."
     )
-    fallback = {"measured_profiles": {"efficiency": {"references_mv": refs, "stock_fallback": True}}}
+    fallback: dict = {"measured_profiles": {"efficiency": {"references_mv": refs, "stock_fallback": True}}}
     assert "no measured gain" in _verified_result({**base, "calibration": fallback}, vram_requested=False)
     fallback["reference_dose_response"] = [
         {"probes": [{"matched_vddgfx_change_mv": delta}]} for delta in (None, None, 0.0, -6.25, None)

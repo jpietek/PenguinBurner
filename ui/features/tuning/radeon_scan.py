@@ -30,6 +30,7 @@ from auto_uv.amd_sweep import (
     uses_full_voltage_ladder,
     voltage_ladder_summary,
 )
+from common.penguin_burner_paths import default_user_config_dir
 from runtime.daemon_client import amd_status
 
 FINAL_CHECKS = "OpenCL and Quake II RTX"
@@ -52,6 +53,7 @@ class CardScan:
     run_plan: str = ""
     output: str = ""
     outcome: str = ""
+    html_report: Path | None = None
 
     @property
     def core_bound(self) -> int:
@@ -88,7 +90,10 @@ def _verified_result(result: dict, *, vram_requested: bool) -> str:
     comparison = voltage_ladder_summary(result)
     if comparison:
         summary += f"\n{comparison}"
-    return summary + _calibration_summary(result.get("calibration"))
+    summary += _calibration_summary(result.get("calibration"))
+    if result.get("html_report"):
+        summary += f"\nHTML report in debug-logs/{result['html_report']}."
+    return summary
 
 
 def _calibration_summary(stage: object) -> str:
@@ -165,7 +170,7 @@ def _scan_result(result: dict, *, vram_requested: bool) -> str:
         setting = "core clock offset" if signed else "core ceiling"
         message = f"{efficiency} No raised {setting} passed Performance verification."
     else:
-        setting = f"core clock offset {core:+d} MHz" if signed else f"{core} MHz core"
+        setting = f"core clock offset {core:+d} MHz" if signed else f"{core} MHz core ceiling"
         message = f"Performance verified at {offset:+d} mV and {setting} (+{delta} MHz) with {FINAL_CHECKS}."
     if signed:
         baseline_fps = result.get("voltage_only_q2rtx_fps")
@@ -207,6 +212,16 @@ def _final_result(output: str) -> dict:
     return result if isinstance(result, dict) else {}
 
 
+def _report_path(result: dict) -> Path | None:
+    name = result.get("html_report")
+    if not isinstance(name, str) or not name.startswith("amd-scan-") or not name.endswith(".html"):
+        return None
+    if Path(name).name != name:
+        return None
+    path = default_user_config_dir() / "debug-logs" / name
+    return path if path.is_file() and not path.is_symlink() else None
+
+
 class RadeonScanDialog(W.QDialog):
     running_changed = C.Signal(bool)
     nvidia_requested = C.Signal()
@@ -225,7 +240,7 @@ class RadeonScanDialog(W.QDialog):
         self.loading = False
         self.plan_valid = False
         outer = W.QVBoxLayout(self)
-        scroll = W.QScrollArea()
+        scroll = self.scroll_area = W.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(W.QFrame.Shape.NoFrame)
         body = W.QWidget()
@@ -315,6 +330,10 @@ class RadeonScanDialog(W.QDialog):
         self.outcome_label.setWordWrap(True)
         self.outcome_label.setTextFormat(C.Qt.TextFormat.PlainText)
         layout.addWidget(self.outcome_label)
+        self.open_report = W.QPushButton("Open HTML report")
+        self.open_report.setAutoDefault(False)
+        self.open_report.clicked.connect(self.open_html_report)
+        layout.addWidget(self.open_report, alignment=C.Qt.AlignmentFlag.AlignLeft)
         self.notes = W.QLineEdit()
         self.notes.setPlaceholderText("Tester notes for the report")
         self.notes.setAccessibleName("Tester notes")
@@ -631,6 +650,7 @@ class RadeonScanDialog(W.QDialog):
                     verification = (
                         f"Compare 0 mV and the finalist at {baseline} with {FINAL_SECONDS} s of measured Q2RTX. "
                         f"Verify the finalist with {FINAL_SECONDS} s of OpenCL. After instability, allow {MARGIN_MV} mV headroom."
+                        " The HTML report is saved beside the scan log."
                     )
                 else:
                     verification = (
@@ -716,6 +736,14 @@ class RadeonScanDialog(W.QDialog):
             self.selected.outcome = message
         self.outcome_label.setText(message)
         self.outcome_label.setVisible(bool(message))
+        self.open_report.setVisible(bool(self.selected and self.selected.html_report))
+
+    def open_html_report(self):
+        path = self.selected.html_report if self.selected else None
+        if path is None:
+            return
+        if not path.is_file() or path.is_symlink() or not G.QDesktopServices.openUrl(C.QUrl.fromLocalFile(str(path))):
+            W.QMessageBox.warning(self, "HTML report", f"Could not open {path.name}.")
 
     @staticmethod
     def _cli() -> list[str]:
@@ -767,6 +795,7 @@ class RadeonScanDialog(W.QDialog):
 
     def _launch(self, record: CardScan, command: list[str], status: str) -> bool:
         record.output = ""
+        record.html_report = None
         self.output.clear()
         self.output.show()
         self.log_pos = 0
@@ -841,6 +870,7 @@ class RadeonScanDialog(W.QDialog):
         self.refresh_cards()
         after = record.card
         result = _final_result(record.output)
+        record.html_report = _report_path(result)
         restored = not after.get("unavailable") and after.get(
             "offset_mv"
         ) == before.get("offset_mv")
@@ -893,6 +923,8 @@ class RadeonScanDialog(W.QDialog):
             else f" Starting {setting} could not be confirmed."
         )
         self.show_outcome(message)
+        if record.html_report:
+            C.QTimer.singleShot(0, self, lambda: self.scroll_area.ensureWidgetVisible(self.open_report))
         self.running_changed.emit(False)
 
     def stop_scan(self):

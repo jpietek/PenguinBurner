@@ -4,6 +4,8 @@ On the `0.9.0-amd` experimental branch, `pburn-cli --amd-status` reports Radeon 
 
 RX 6600 XT global scans test every selected voltage step with OpenCL and Q2RTX, starting with 5 and 10 seconds and extending to 15 and 30 seconds at deeper offsets. At the default 5 mV step the range-less desktop XT can try up to 22 offsets through −110 mV. The report compares a 0 mV graphics baseline with the fully verified result. The subsequent calibration tests each firmware reference individually wherever the workload supplies voltage measurements.
 
+For a modest RX 6600 XT clock increase, use **Performance** with a maximum core ceiling increase of 75 MHz or run `pburn-cli --amd-auto-uv --amd-profile performance --amd-core-boost-mhz 75` if the card has that much headroom. The scan aims for at least 25 mV lower measured voltage and 0.5% higher sustained core frequency than the zero-offset run. FPS must match or beat both the zero-offset and voltage-only runs. The scan keeps the voltage-only result when no higher ceiling qualifies. The offline HTML report beside `amd-scan-*.log` shows the measurements, clock trials and five-point coverage. The calibration stage uses the original core ceiling.
+
 Auto-UV tests your GPU with Q2RTX and CUDA, finds stable voltage/frequency
 settings, and saves verified profiles. Choose one tier or **All tiers** for
 an Efficiency, Balanced, and Performance set.

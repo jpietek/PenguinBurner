@@ -30,7 +30,7 @@ The default **Efficiency** profile and `pburn-cli --amd-auto-uv` lower voltage w
 
 ## Testing a desktop RX 6600 XT
 
-In the GUI, open **Auto UV → Setup Auto Undervolt** and choose the Radeon by its PCI address. The preview shows the voltage steps, starting clock ceiling and selected final checks. Start with the existing clock ceiling so you have a comparison for a later run with a higher one.
+In the GUI, open **Auto UV → Setup Auto Undervolt** and choose the Radeon by its PCI address. The preview shows the voltage steps, starting clock ceiling and selected final checks. Efficiency keeps the starting core ceiling. Performance measures the same zero-offset and voltage-only controls before trying higher ceilings.
 
 In a terminal with the experimental environment active:
 
@@ -46,13 +46,16 @@ With a single Radeon, the CLI selects it automatically. With several, pass the e
 - **RX 6600 XT Efficiency.** At the starting clocks the scan measures a 120-second Q2RTX control at 0 mV. Each negative step must pass CPU-checked OpenCL and measured Q2RTX rendering. Through −30 mV the checks take 5 and 10 seconds, respectively. Through −60 mV they take 10 and 20 seconds, then 15 and 30 seconds at deeper offsets. If every step passes, the exact floor gets 120 seconds of each workload. An unstable step stops descent and the scan backs off 20 mV from the deepest pass. A failed final compute check can retry a shallower tested step. A lost device restores the card where possible and records the failing offset for the next run. The report lists attempted offsets, the stopping reason and stock-versus-final FPS, power, clock and rail voltage when telemetry is available. Stock here means a 0 mV offset at the original clocks and power cap. With default steps, a complete pass to −110 mV takes 18 minutes of workloads before calibration, plus application startup time.
 - **Other supported cards.** The global scan screens offsets with 60 seconds of OpenCL in coarse steps, refines near a failure, and confirms the candidate 20 mV above the deepest pass with 120 seconds each of OpenCL and Q2RTX.
 - **Performance.** On a supported desktop Navi 23, the scan first qualifies Efficiency. It holds that verified voltage and raises the maximum core clock in 25 MHz steps. The editable upper bound defaults to all the headroom the driver reports. For example, 2,500 to 3,000 MHz gives a +500 MHz search range. A failing trial can stop the climb earlier. Each reported higher-clock candidate must pass both final workloads at its actual settings. The configured clock ceiling and the clock sustained under load are shown separately in diagnostics.
+- **RX 6600 XT Performance target.** At the same measured power cap, aim for a mean VDDGFX drop of at least 25 mV and a sustained core clock increase of at least 0.5% against zero offset. FPS must match or beat both the zero-offset and voltage-only controls. These experimental thresholds apply to measured Q2RTX performance. Each clock step gets 30 s of OpenCL and 30 s of Q2RTX. The scan ranks screens meeting the target first, then higher FPS, lower voltage and lower ceilings. It tries up to two finalists per clock control, stopping at the first qualifying 120 s OpenCL and 120 s Q2RTX result. A failed stability test blocks higher ceilings. Missing control telemetry or no qualifying core result leaves the verified voltage-only result intact. Optional memory increases must also maintain the selected core result’s FPS.
+- **Offline report.** After a completed RX 6600 XT global scan, choose **Open HTML report** in the dialog or open the matching `amd-scan-*.html` in the same directory as the log. Switch between voltage, core and power traces. The charts show periodic samples at 85% GPU load or above. Performance decisions use separate measurements during rendering. The five-point section counts only regions measured at comparable clocks. Unvisited regions stay unchanged. A higher clock result and a five-point result are separate experiments.
 - **Optional VRAM.** Enable the VRAM sweep in Performance to test memory after the core. The editable upper bound initially uses the full reported memory headroom. Steps use 25 MHz of driver MCLK and include the exact endpoint. Enter the driver clock in MHz, without converting to effective GDDR6 data rate. Both final workloads run on the combined memory, core and voltage settings. These workloads do not test every VRAM address.
 - **Outcome.** The results are temporary test recommendations. On exit, the daemon restores the original voltage and any core or VRAM clocks owned by the scan. Use **Copy report** or share the timestamped `amd-scan-*.log` named at startup under `~/.config/PenguinBurner/debug-logs/`. The log includes requests, readbacks, workload outcomes, restoration, and five-second sensor samples when available. `--amd-plan` and `--amd-status` are read-only.
 
 To preview Performance at the driver’s full core ceiling, or select smaller upper bounds for the actual test:
 
 ```sh
-pburn-cli --amd-plan --amd-profile performance
+pburn-cli --amd-plan --amd-profile performance --amd-core-boost-mhz 75
+pburn-cli --amd-auto-uv --amd-profile performance --amd-core-boost-mhz 75
 pburn-cli --amd-plan --amd-profile performance --amd-vram-max
 pburn-cli --amd-auto-uv --amd-profile performance --amd-core-boost-mhz 100 --amd-vram-boost-mhz 50
 ```

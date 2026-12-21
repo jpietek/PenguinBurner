@@ -14,6 +14,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TypeVar
 
+from auto_uv.amd_performance import (
+    MAX_FINALISTS,
+    PERFORMANCE_GOAL,
+    PerformanceMeasurements,
+)
 from common.atomic_write import atomic_write_json
 from common.penguin_burner_paths import default_user_config_dir
 from stability.amd_opencl import (
@@ -42,6 +47,9 @@ class AmdScanResult:
     voltage_search_stop: str | None = None
     stock_q2rtx: dict | None = None
     verified_voltage_q2rtx: dict | None = None
+    performance_q2rtx: dict | None = None
+    performance_trials: tuple[dict, ...] = ()
+    performance_skip_reason: str | None = None
 
 
 def _previous_limit(journal: Path, *, clock: bool = False, signed: bool = False) -> int | None:
@@ -96,7 +104,10 @@ def voltage_ladder_summary(report: dict) -> str:
         f"Voltage search stopped ({report['voltage_search_stop']}). "
         f"Deepest short pass {report['deepest_passed_mv']:+d} mV, fully verified {report['verified_offset_mv']:+d} mV."
     )
-    stock, final = report.get("stock_q2rtx") or {}, report.get("verified_voltage_q2rtx") or {}
+    stock = report.get("stock_q2rtx") or {}
+    final = report.get("performance_q2rtx") or report.get("verified_voltage_q2rtx") or {}
+    if report.get("performance_skip_reason"):
+        text += f" Higher clocks skipped ({report['performance_skip_reason']})."
     if not all(row.get("avg_power_w", 0) > 0 for row in (stock, final)):
         return text + " Insufficient telemetry to measure voltage and power savings."
     comparisons = []
@@ -106,10 +117,12 @@ def voltage_ladder_summary(report: dict) -> str:
             f"{row['avg_voltage_mv']:.0f} mV, {row['avg_clock_mhz']:.0f} MHz, "
             f"{watts:.1f} W, {fps:.1f} FPS ({fps / watts:.3f} FPS/W)"
         )
+    mv = final["avg_voltage_mv"] - stock["avg_voltage_mv"]
+    mhz = final["avg_clock_mhz"] - stock["avg_clock_mhz"]
     watts_delta = final["avg_power_w"] - stock["avg_power_w"]
     return (
         f"{text} Q2RTX at zero offset averaged {comparisons[0]}. "
-        f"The verified offset averaged {comparisons[1]} ({watts_delta:+.1f} W vs zero offset)."
+        f"The verified settings averaged {comparisons[1]} ({mv:+.1f} mV, {mhz:+.1f} MHz, {watts_delta:+.1f} W)."
     )
 
 
@@ -262,11 +275,12 @@ def describe_offsets(
         seconds = sum(sum(voltage_probe_seconds(v)) for v in values)
         seconds += 3 * FINAL_SECONDS  # stock graphics control and both final workloads
         seconds += (clock_rung_count + memory_rung_count) * RUNG_SECONDS
-        seconds += 2 * FINAL_SECONDS * (int(clock_rung_count > 0) + int(memory_rung_count > 0))
+        seconds += 2 * FINAL_SECONDS * sum(min(count, MAX_FINALISTS) for count in (clock_rung_count, memory_rung_count))
+        goal = f" Performance target · {PERFORMANCE_GOAL}" if clock_rung_count else ""
         return (
             f"Test every {abs(offsets.step)} mV step through {offsets[-1]:+d} mV. "
             "OpenCL + Q2RTX run for 5 + 10 s through -30 mV, 10 + 20 s through -60 mV, "
-            f"then 15 + 30 s. About {math.ceil(seconds / 60)} min of workload if all steps pass, before calibration."
+            f"then 15 + 30 s. About {math.ceil(seconds / 60)} min of workload including finalists, before calibration.{goal}"
         )
     strides = " then ".join(f"{s} mV" for s in search_strides(abs(offsets.step), min(values, default=0)))
     steps = f"{strides} steps from 0 down to {values[-1]} mV" if values else "0 mV"
@@ -408,6 +422,7 @@ def _clock_scan(
     log: Callable[[str], None], rung_seconds: int, final_seconds: int,
     previous_voltage_limit: Callable[[int], int | None] | None = None,
     signed: bool = False, accept_verified: Callable[[int], bool] | None = None,
+    measurements: PerformanceMeasurements | None = None,
 ) -> int | None:
     limit = _previous_limit(journal, clock=True, signed=signed)
     changed = False
@@ -417,15 +432,20 @@ def _clock_scan(
 
     def trial(clock: int, *, final: bool) -> bool:
         nonlocal changed, limit
-        seconds = final_seconds if final else rung_seconds
+        seconds = final_seconds if final else (max(1, rung_seconds // 2) if measurements else rung_seconds)
         log(f"{'Verifying' if final else 'Testing'} Performance {label} at {clock} MHz, {verified_mv:+d} mV")
         record(clock)
         changed = True
         apply(clock)
         verify(clock)
-        for check in ((stress, graphics_check) if final else (stress,)):
+        for graphics in ((False, True) if final or measurements else (False,)):
+            row = None
             try:
-                passed = check(bdf, seconds)
+                if graphics and measurements:
+                    row = measurements.record(bdf, seconds, label, clock, final)
+                    passed = True
+                else:
+                    passed = (graphics_check if graphics else stress)(bdf, seconds)
             except AmdWorkloadInterrupted:
                 limit = clock
                 raise
@@ -437,6 +457,13 @@ def _clock_scan(
             if not passed:
                 limit = clock
                 return False
+            if row is not None and measurements is not None:
+                log(f"Measured {label} trial {row}")
+                if final:
+                    # A slower render is a ranking decision, not an instability.
+                    if row["rejection"]:
+                        return False
+                    measurements.selected = row
         return True
 
     passing: list[int] = []
@@ -449,7 +476,10 @@ def _clock_scan(
             if not trial(clock, final=False):
                 break
             passing.append(clock)
-        for clock in reversed(passing):
+        finalists = measurements.finalists(label) if measurements else reversed(passing)
+        for clock in finalists:
+            if limit is not None and clock >= limit:
+                continue
             if trial(clock, final=True) and (accept_verified is None or accept_verified(clock)):
                 return clock
         log(f"No higher {label} clock passed Performance verification.")
@@ -596,11 +626,20 @@ def run_amd_scan(
         return True
 
     guarded = result.verified_offset_mv
+    measurements = None
+    if measure_voltage is not None:
+        measurements = PerformanceMeasurements(result.stock_q2rtx or {}, result.verified_voltage_q2rtx or {}, measure_voltage)
+        reason = measurements.control_problem(final_seconds)
+        if reason or guarded == 0:
+            reason = reason or "no verified undervolt"
+            log(f"Keeping the voltage-only result. Higher clocks skipped ({reason}).")
+            return replace(result, performance_skip_reason=reason)
     core = _clock_scan(
         "signed core offset" if signed_core else "core", bdf=bdf, verified_mv=guarded, clocks=clocks,
         journal=base.with_name(f"{base.stem}-{guarded}mv-core.json"),
         previous_voltage_limit=lambda mhz: _previous_limit(_scan_journal(bdf, board_id, journal_dir, mhz, signed=signed_core)),
         signed=signed_core, accept_verified=matches_control if signed_core else None,
+        measurements=measurements,
         apply=lambda mhz: write_clocked(guarded, mhz),
         verify=lambda mhz: verify_settings(guarded, mhz, original_memory), restore=lambda: restore(original),
         log=log, rung_seconds=rung_seconds, final_seconds=final_seconds, stress=stress, graphics_check=check_graphics,
@@ -612,14 +651,17 @@ def run_amd_scan(
                        verified_q2rtx_fps=fps_by_clock[original_clock if core is None else core],
                        core_q2rtx_trials=tuple({"sclk_offset_mhz": c, "avg_fps": fps} for c, fps in fps_by_clock.items() if c != original_clock))
     result = replace(result, performance_ceiling_mhz=core)
-    if core is None or not memory_clocks:
-        return result
-    assert write_memory_clocked is not None
-    memory = _clock_scan(
-        "memory", bdf=bdf, verified_mv=guarded, clocks=memory_clocks,
-        journal=base.with_name(f"{base.stem}-{guarded}mv-{core}mhz-memory.json"),
-        apply=lambda mhz: write_memory_clocked(guarded, core, mhz),
-        verify=lambda mhz: verify_settings(guarded, core, mhz), restore=lambda: restore(original),
-        log=log, rung_seconds=rung_seconds, final_seconds=final_seconds, stress=stress, graphics_check=graphics_check,
-    )
-    return replace(result, performance_memory_mhz=memory)
+    if core is not None and memory_clocks:
+        assert write_memory_clocked is not None
+        memory = _clock_scan(
+            "memory", bdf=bdf, verified_mv=guarded, clocks=memory_clocks,
+            journal=base.with_name(f"{base.stem}-{guarded}mv-{core}mhz-memory.json"),
+            apply=lambda mhz: write_memory_clocked(guarded, core, mhz),
+            verify=lambda mhz: verify_settings(guarded, core, mhz), restore=lambda: restore(original),
+            log=log, rung_seconds=rung_seconds, final_seconds=final_seconds, stress=stress, graphics_check=graphics_check,
+            measurements=measurements,
+        )
+        result = replace(result, performance_memory_mhz=memory)
+    if measurements:
+        result = replace(result, performance_q2rtx=measurements.selected, performance_trials=tuple(measurements.trials))
+    return result

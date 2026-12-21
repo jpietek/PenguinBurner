@@ -479,3 +479,80 @@ def test_full_voltage_ladder_retreats_from_failures_and_remembers_them(tmp_path,
     assert min(retry.tested_offsets_mv) > failed
     assert retry.verified_offset_mv >= failed + 20
     assert retry.first_unstable_mv is None and offset[-1] == -5
+
+
+def _rx_measurement(seconds, *, mv=1040, mhz=2460, fps=61):
+    return dict(avg_fps=fps, avg_clock_mhz=mhz, avg_voltage_mv=mv, avg_power_w=140, power_cap_w=145,
+                temperature_c=71, measured_s=seconds)
+
+
+def test_rx6600_xt_ranks_screens_and_rechecks_clock_and_vram_under_the_same_cap(tmp_path):
+    card = ScanCard(tmp_path)
+
+    def measure(_bdf, seconds):
+        offset, core, memory = card.settings
+        if offset == 0:
+            return _rx_measurement(seconds, mv=1100, mhz=2400, fps=60)
+        if core == 2450:
+            return _rx_measurement(seconds, mv=1030, mhz=2420)
+        if memory > 1000:
+            return _rx_measurement(seconds, fps=65 if seconds == 30 else 60)
+        if core == 2509:
+            return _rx_measurement(seconds, fps=61)
+        if core == 2500:
+            return _rx_measurement(seconds, mv=1040 if seconds == 30 else 1090, fps=64)
+        return _rx_measurement(seconds, fps=62)
+
+    result = card.scan(measure_voltage=measure, rung_seconds=60, final_seconds=120)
+    assert result.performance_ceiling_mhz == 2475 and result.performance_memory_mhz is None
+    assert result.performance_q2rtx is not None and result.performance_q2rtx["avg_fps"] == 62
+    trials = result.performance_trials
+    assert [r["ceiling_mhz"] for r in trials if r["final"]] == [2500, 2475, 1025, 1033]
+    assert "voltage" in trials[3]["rejection"] and "FPS" in trials[-1]["rejection"]
+    assert card.settings == card.original
+    assert all(json.loads(p.read_text())["limit_mhz"] is None for p in tmp_path.glob("*-core.json"))
+
+
+@pytest.mark.parametrize("change", [
+    {"avg_clock_mhz": 2411}, {"avg_voltage_mv": 1076}, {"avg_fps": 60.5},
+    {"avg_power_w": None}, {"power_cap_w": 160}, {"temperature_c": 90},
+    {"avg_voltage_mv": float("nan")}, {"measured_s": 90},
+])
+def test_rx6600_xt_rejects_unproven_gains(tmp_path, change):
+    card = ScanCard(tmp_path)
+
+    def measure(_bdf, seconds):
+        offset, core, _ = card.settings
+        if offset == 0:
+            return _rx_measurement(seconds, mv=1100, mhz=2400, fps=60)
+        return _rx_measurement(seconds) | (change if core > 2450 else {})
+
+    result = card.scan(measure_voltage=measure, rung_seconds=60, final_seconds=120)
+    assert result.verified_offset_mv == -40
+    assert result.performance_ceiling_mhz is result.performance_q2rtx is None
+    assert all(row["domain"] == "core" for row in result.performance_trials)
+    assert card.settings == card.original
+
+
+def test_rx6600_xt_unavailable_telemetry_skips_clock_writes(tmp_path):
+    card = ScanCard(tmp_path)
+    result = card.scan(measure_voltage=lambda *_: {"avg_fps": 59})
+    assert result.verified_offset_mv == -40
+    assert "telemetry" in (result.performance_skip_reason or "")
+    assert all(core == 2450 for _, core, _ in card.moves)
+
+
+def test_rx6600_xt_final_failure_blocks_higher_ranked_clock_retry(tmp_path):
+    card = ScanCard(tmp_path)
+
+    def measure(_bdf, seconds):
+        if card.settings[0] == 0:
+            return _rx_measurement(seconds, mv=1100, mhz=2400, fps=60)
+        return _rx_measurement(seconds, fps=63 if card.settings[1] == 2475 else 62)
+
+    result = card.scan(measure_voltage=measure, rung_seconds=60, final_seconds=120,
+                       verdict=lambda _, seconds, mv, core, mem: not (seconds == 120 and core == 2475))
+    assert result.performance_ceiling_mhz is None
+    assert [c for _, s, _, c, _ in card.workloads if s == 120] == [2450, 2475]
+    assert json.loads(next(tmp_path.glob("*-core.json")).read_text())["limit_mhz"] == 2475
+    assert card.settings == card.original

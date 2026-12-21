@@ -29,6 +29,7 @@ from runtime.support.amd_scan_diagnostics import (
     environment_lines,
     radeon_region_meter,
 )
+from runtime.support.amd_scan_report import write_scan_report
 from stability.amd_opencl import check_amd_opencl
 from stability.amd_preflight import radeon_workload_checks
 from stability.q2rtx.radeon import (
@@ -52,7 +53,10 @@ def add_amd_arguments(parser):
         ),
         (
             "--amd-auto-uv",
-            "Test one Radeon with OpenCL and Q2RTX and restore its starting settings.",
+            (
+                "Test one Radeon with OpenCL and Q2RTX and restore its starting settings. "
+                "RX 6600 XT global scans also save an offline HTML report beside the diagnostic log."
+            ),
         ),
     ]:
         actions.add_argument(
@@ -375,6 +379,8 @@ def _run(args, diag):
         card, lact_active=bool(status.get("lact_active"))
     )
     stage2_reason = None
+    if full_ladder:
+        plan.append("An offline HTML report will accompany the scan log.")
     if calibrate:
         plan.append(
             "Stage 2: hold the verified global offset and test the five firmware references individually "
@@ -569,6 +575,14 @@ def _run(args, diag):
             pci, card, diag, result.verified_offset_mv
         )
     diag.log("Final result " + json.dumps(report))
+    if full_ladder and diag.path is not None:
+        try:
+            path = write_scan_report(diag.path)
+        except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError) as exc:
+            diag.log(f"HTML report unavailable: {exc}")
+        else:
+            report["html_report"] = path.name
+            diag.log(f"HTML report: {path}")
     print(json.dumps(report, indent=2), flush=True)
     if interrupted:
         raise KeyboardInterrupt

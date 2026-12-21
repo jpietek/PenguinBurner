@@ -38,6 +38,7 @@ class Radeon:
         self.requests = []
         self.daemon = {"version": "0.9.0+amd", "build": "test", "protocol_major": 2, "capabilities": ["amd-offset-scan-v1", "amd-reference-offset-v1"]}
         self.workloads = []
+        self.checks = [(True, "OpenCL: device found"), (True, "Vulkan: radv, ray tracing available")]
         self.lease_active = False
         self.lease_start = {}
 
@@ -96,7 +97,6 @@ def radeon(monkeypatch):
     monkeypatch.setattr(amd, "check_amd_q2rtx", partial(board.workload, "Q2RTX"))
     monkeypatch.setattr(amd, "radeon_vulkan_driver", lambda _pci: "driverName radv, driverInfo Mesa 25.2.1")
     monkeypatch.setattr(amd, "radeon_workload_checks", lambda _pci: board.checks)
-    board.checks = [(True, "OpenCL: device found"), (True, "Vulkan: radv, ray tracing available")]
     monkeypatch.setattr(
         amd_scan_diagnostics, "_daemon_journal", lambda _since: ["Daemon journal: lease restored"]
     )
@@ -463,6 +463,43 @@ def test_rx6600xt_fine_tunes_calibration_on_the_verified_global_offset(rx6600xt,
     ]
     assert calls == [(False, -110)]
     radeon.assert_released()
+
+
+def test_rx6600xt_performance_reports_sustained_clocks_after_restore(rx6600xt, monkeypatch, capsys, config_dir):
+    board, calls = rx6600xt
+
+    def measure(pci, seconds, *, log):
+        board.workload("measured Q2RTX", pci, seconds, log=log)
+        raised = board.card["sclk_max_mhz"] > START["sclk_max_mhz"]
+        return dict(avg_fps=62 if raised else 60, avg_voltage_mv=1100 + board.card["offset_mv"],
+                    avg_clock_mhz=2420 if raised else 2400, avg_power_w=135, measured_s=seconds,
+                    temperature_c=65, power_cap_w=145)
+
+    monkeypatch.setattr(amd, "_measure_voltage", measure)
+    assert run("--amd-auto-uv", "--amd-profile", "performance", "--amd-core-boost-mhz", "50") == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["verified_core_boost_mhz"] == 25
+    assert result["performance_q2rtx"]["avg_clock_mhz"] == 2420
+    assert "2420 MHz" in amd.amd_sweep.voltage_ladder_summary(result)
+    assert calls == [(False, -110)]
+    board.assert_released()
+    report = config_dir / "debug-logs" / result["html_report"]
+    assert report.stat().st_mode & 0o777 == 0o600
+    doc = report.read_text()
+    assert "2420.0" in doc and "+20.0" in doc and "Clock trials" in doc
+    assert PCI not in doc and board.card["board_id"] not in doc
+
+
+def test_html_write_failure_keeps_verified_result(rx6600xt, monkeypatch, capsys):
+    def unavailable(_path):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(amd, "write_scan_report", unavailable)
+    assert run("--amd-auto-uv") == 0
+    output = capsys.readouterr()
+    assert "HTML report unavailable" in output.err
+    assert json.loads(output.out)["verified_offset_mv"] == -110
+    rx6600xt[0].assert_released()
 
 
 def test_skip_flag_or_failed_stage_keeps_the_global_result(rx6600xt, capsys):
