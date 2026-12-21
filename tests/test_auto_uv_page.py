@@ -431,7 +431,8 @@ def test_a_rebuilt_page_keeps_the_running_scan(page_env):
 
 
 def test_shell_hosts_the_page_with_its_header_actions_and_status(
-    isolated_theme, offline_auto_uv, monkeypatch, tmp_path, dispose_window
+    isolated_theme, offline_auto_uv, offline_library, offline_profiles,
+    monkeypatch, tmp_path, dispose_window,
 ):
     import ui.shell_window as shell
     from cli import runtime_config_file
@@ -439,11 +440,11 @@ def test_shell_hosts_the_page_with_its_header_actions_and_status(
     monkeypatch.setattr(runtime_config_file, "default_config_path", lambda: tmp_path / "c.toml")
     design.install_theme(isolated_theme, AppearanceSettings())
     window = shell.ShellWindow()
-    page = window.pages[0]
+    page = window.auto_uv_page
+    assert window.pages[0] is page
     layout = window.header_layout
-    actions = [layout.itemAt(i).widget() for i in range(layout.count())]
-    assert actions.index(page.setup_button) < actions.index(page.import_button)
-    assert actions.index(page.import_button) < actions.index(window.header_divider)
+    assert 0 <= layout.indexOf(page.setup_button) < layout.indexOf(page.import_button)
+    assert layout.indexOf(page.import_button) < layout.indexOf(window.header_divider)
     window.show()
     assert page.setup_button.palette().button().color().name() == design.COL["primary"].lower()
     assert page.import_button.palette().button().color().name() == design.COL["control"].lower()
@@ -458,7 +459,8 @@ def test_shell_hosts_the_page_with_its_header_actions_and_status(
     assert window.header_progress.format() == "Downloading dependencies 25%"
     assert page.stop_button.isVisible()
 
-    window.tabs.setCurrentIndex(2)
+    window.tabs.setCurrentIndex(shell.LIBRARY_TAB)
+    assert not window.library_tab.library.panel._candidate_sources
     assert window.status_band.isVisible()
     assert window.status_running.full_text() == "Auto UV · Downloading dependencies"
     assert page.setup_button.property("headerRole") == "secondary"
@@ -519,10 +521,12 @@ def test_candidate_list_fits_the_screen_and_scrolls_when_needed(page_env, row_co
 
     def inspect_dialog():
         dialog = W.QApplication.activeModalWidget()
+        assert isinstance(dialog, W.QDialog)
         # Close the real modal even if a geometry assertion fails.
         C.QTimer.singleShot(0, dialog.reject)
         screen = dialog.screen().availableGeometry()
         table = dialog.findChild(W.QTableView)
+        assert table is not None
         below = [
             w for w in dialog.findChildren(W.QWidget)
             if w.isVisible() and isinstance(w, (W.QSpinBox, W.QPushButton))

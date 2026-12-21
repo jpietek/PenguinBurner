@@ -21,9 +21,10 @@ PenguinBurner is an open-source NVIDIA GPU tuning app for Linux with
 automatic undervolting, overclocking and adaptive per-game profiles for
 **Steam, Lutris, Heroic and Faugus** in one [Game Library](#game-library).
 
-![PenguinBurner 0.9.0 runs through Auto UV, saved profiles, a Dinkum Perf Profile and the In-Game Overlay](docs/assets/auto-uv-full-scan-demo.gif)
+![PenguinBurner 0.9.0 shows Auto UV, Profiles, Game Library, Dinkum’s saved Perf Profile and the HUD over Dinkum’s Steam artwork](docs/assets/auto-uv-full-scan-demo.gif)
 
-*0.9.0 tour with an accelerated RTX 5080 scan replay and a saved game session.
+*The 0.9.0 tour replays an RTX 5080 scan, then follows Dinkum from
+[Game Library](#game-library) to a saved session and the overlay preview.
 [Still image](docs/assets/auto-uv-scan.png) · [Release notes](docs/release-notes-0.9.0.md)*
 
 **One scan. Three verified GPU profiles.** A separate RTX 5080 run shows
@@ -207,7 +208,7 @@ optional NR GPU-time readout, enable the overlay and its neural-rendering timing
 field before launching the game. See the [supported capture interfaces and
 requirements](docs/features/overlay.md#dlss-5-neural-rendering-gpu-time).
 
-![In-Game Overlay with the HUD preview, appearance controls and metric groups](docs/assets/overlay.png)
+![In-Game Overlay preview with sample readings over Dinkum’s Steam artwork](docs/assets/overlay.png)
 
 [Overlay guide](docs/features/overlay.md) · [Latency and FPS details](docs/features/latency-fg.md)
 
