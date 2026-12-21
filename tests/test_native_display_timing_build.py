@@ -26,14 +26,27 @@ def test_old_headers_fail_configuration(tmp_path):
     assert "Vulkan headers must support VK_EXT_present_timing" in result.stderr
 
 
-def test_bundled_headers_build_capture_and_validator_rejects_missing_code(tmp_path):
+@pytest.fixture(scope="module")
+def built_layer(tmp_path_factory: pytest.TempPathFactory) -> Path:
     if not shutil.which("cmake") or not shutil.which("c++"):
         pytest.skip("native build toolchain unavailable")
-    build = tmp_path / "build"
+    build = tmp_path_factory.mktemp("vulkan-layer")
     subprocess.run(["cmake", "-S", str(SOURCE), "-B", str(build),
                     "-DCMAKE_BUILD_TYPE=Release"], check=True)
     subprocess.run(["cmake", "--build", str(build), "-j2"], check=True)
-    library = build / "libVkLayer_penguinburner_latency.so"
+    return build / "libVkLayer_penguinburner_latency.so"
+
+
+def test_vulkan_callbacks_cannot_bind_back_to_the_loader(built_layer: Path):
+    # A game linked to libvulkan publishes both names before our layer loads.
+    # Runtime lookup would return the loader's own callbacks during negotiation.
+    relocations = subprocess.check_output(["readelf", "-rW", str(built_layer)], text=True)
+    assert "vkGetInstanceProcAddr" not in relocations
+    assert "vkGetDeviceProcAddr" not in relocations
+
+
+def test_bundled_headers_build_capture_and_validator_rejects_missing_code(tmp_path, built_layer):
+    library = built_layer
     subprocess.run([sys.executable, str(CHECK), str(library)], check=True)
     # Model the old binary: valid ELF, but no EXT timing implementation.
     incomplete = tmp_path / "incomplete.so"

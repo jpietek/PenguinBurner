@@ -58,6 +58,9 @@ set(PB_LAYER_NAME_SUFFIX "" CACHE STRING
   "Suffix for the layer library file name, e.g. _i386 for the 32-bit build")
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  # In games linked to libvulkan, resolving our vkGet*ProcAddr callbacks
+  # through the loader can re-enter vkCreateInstance under its own lock.
+  target_link_options(latency_layer PRIVATE "LINKER:-Bsymbolic-functions")
   target_compile_options(latency_layer PRIVATE
     -Wall
     -Wextra
