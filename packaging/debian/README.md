@@ -10,6 +10,11 @@ Supported PPA targets:
 The package is amd64-only and requires NVIDIA driver/userspace packages 580 or
 newer.
 
+Run `scripts/check-ubuntu-package-build.sh resolute` to build and install the
+package in a disposable container. The check opens the Qt window offscreen
+with only required dependencies. Game Library needs the PySide6 Qt Network
+binding. The plots need both Qt OpenGL and Qt OpenGL Widgets through pyqtgraph.
+
 ## Rust root daemon (`penguin-burnerd`)
 
 Since 0.6.x the privileged root daemon is a compiled Rust binary built from the

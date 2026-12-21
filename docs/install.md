@@ -78,11 +78,19 @@ paru -S penguin-burner   # or: yay -S penguin-burner
 
 ## Ubuntu ([PPA](https://launchpad.net/~jpietek/+archive/ubuntu/penguin-burner))
 
-Ubuntu 25.10 / 26.04:
+The 0.9.0 PPA targets Ubuntu 26.04 LTS (`resolute`).
 
 ```bash
 sudo add-apt-repository ppa:jpietek/penguin-burner
 sudo apt update && sudo apt install penguin-burner
+```
+
+If `pburn` reports a missing PySide6 module on the first 0.9.0 build,
+repeat the last command to upgrade. Revision 2 pulls in all three bindings.
+If your mirror still offers `0.9.0-1~ppa1~resolute1`, you can install them directly.
+
+```bash
+sudo apt install python3-pyside6.qtnetwork python3-pyside6.qtopengl python3-pyside6.qtopenglwidgets
 ```
 
 ## Entry points
