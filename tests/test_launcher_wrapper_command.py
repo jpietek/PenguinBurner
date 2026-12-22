@@ -57,7 +57,7 @@ def test_injection_puts_the_wrapper_innermost_after_the_users_own_command() -> N
     )
 
 
-@pytest.mark.parametrize("launcher_id", ["lutris", "heroic", "faugus"])
+@pytest.mark.parametrize("launcher_id", ["lutris", "heroic", "faugus", "epic"])
 def test_gamescope_stays_outside_the_wrapper(launcher_id: str) -> None:
     """Same placement as Steam's ``gamescope -- %command%``: gamescope is a
     Vulkan process too, and must not inherit our layer env."""

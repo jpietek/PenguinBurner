@@ -1002,7 +1002,7 @@ def test_stop_refuses_when_one_title_has_two_live_sessions(monkeypatch) -> None:
     assert "shares this game's name" in message
 
 
-@pytest.mark.parametrize("launcher", ["heroic", "faugus"])
+@pytest.mark.parametrize("launcher", ["heroic", "faugus", "epic"])
 @pytest.mark.parametrize("case", ["unavailable", "missing", "refused", "started"])
 def test_shared_launch_validates_then_dispatches_to_the_selected_launcher(
     tmp_path, monkeypatch, launcher, case,
@@ -1030,7 +1030,7 @@ def test_shared_launch_validates_then_dispatches_to_the_selected_launcher(
     if case in ("unavailable", "missing"):
         assert not calls
     else:
-        args = ("legendary", "demo") if launcher == "heroic" else ("demo",)
+        args = {"heroic": ("legendary", "demo"), "faugus": ("demo",), "epic": (row.game,)}[launcher]
         assert calls == [(args, {"home": tmp_path})]
 
 

@@ -1,6 +1,6 @@
 # Game Library
 
-Manage **Steam, Lutris, Heroic and Faugus Launcher** games in one list. Choose a GPU profile, Adaptive
+Manage **Steam, Lutris, Heroic, Faugus and Epic Launcher** games in one list. Choose a GPU profile, Adaptive
 FPS target, and overlay settings for each game, then launch it here or through
 its usual launcher.
 
@@ -16,7 +16,7 @@ its usual launcher.
 
 Steam may require a one-time library scan or restart before edits are available.
 See [Steam setup](../steam.md), [Lutris setup](lutris.md),
-[Heroic setup](heroic.md) or [Faugus setup](faugus.md).
+[Heroic setup](heroic.md), [Faugus setup](faugus.md) or [Epic Games setup](epic.md).
 Discovery reads the library; wrapping a game changes its launch command.
 
 ## Per-game settings
@@ -29,7 +29,7 @@ Discovery reads the library; wrapping a game changes its launch command.
 | Per-game target | Override the system-wide Adaptive FPS target; off follows that target. |
 | Overlay | Show the in-game HUD. Adaptive keeps required timing markers active when the HUD is hidden. |
 | Capture telemetry | Record the game for [Perf Profile](game-perf-profile.md). Changes take effect on the next launch. |
-| Command | View or edit the launch command, Lutris prefix, Heroic wrapper row, or Faugus launch arguments. |
+| Command | View or edit the launch command, Lutris prefix, Heroic wrapper row, Faugus launch arguments, or the command PenguinBurner runs for an Epic game. |
 | Compatibility tool | Choose the Wine/Proton version for a Windows game in Steam, Heroic, Lutris, or Faugus. Changes take effect on the next launch. |
 
 The compatibility picker uses the launcher's available tools. **Heroic default**
@@ -37,7 +37,8 @@ and **Lutris default** remove the per-game override and restore inherited settin
 Install additional builds through the launcher's own version manager, then select
 **Rescan** in Game Library. Lutris also offers its managed **GE-Proton (Latest)**
 choice, which Lutris may download on launch. Native Linux games do not need a
-compatibility tool.
+compatibility tool. The Epic Games Launcher chooses its own Proton build, so its
+games have no picker.
 
 Close the launcher's game settings window before changing versions here, so its
 cached settings cannot overwrite your choice. For Heroic, use **Play** in Game
@@ -49,7 +50,7 @@ but cannot be newly selected.
 Existing launch options, command prefixes and wrapper rows are preserved.
 Wrapper and compatibility-tool changes apply on the next launch. Profile mode,
 Adaptive FPS target and overlay visibility update live in confirmed wrapped
-Steam, Lutris, Heroic and Faugus sessions. Changing the target GPU requires a
+Steam, Lutris, Heroic, Faugus and Epic sessions. Changing the target GPU requires a
 relaunch. Adaptive tier changes still wait for sustained frame-time headroom.
 
 If a live update fails or cannot be confirmed, the preference stays saved for
@@ -69,7 +70,7 @@ Use **Search games…** to find a title. **Filters** narrows the list by
 and all three menus.
 
 The **All games** menu enables or disables wrapping, or shows or hides overlays
-for enabled games across all four integrations, including native and Flatpak
+for enabled games across all five integrations, including native and Flatpak
 launcher installations. Bulk enable preserves saved modes and overlay choices; new games default to overlay off.
 Show skips games whose renderer cannot display the overlay. Other per-game
 settings stay intact, and failures are reported while remaining games update.
@@ -116,7 +117,7 @@ the game. Switching back from Stock restores the target GPU's standing fan
 policy; exiting restores the standing profile and its fan settings.
 
 Game status follows wrapper registration and kernel process-exit events for
-Steam, Lutris, Heroic and Faugus. Opening Game Library during a game reconnects
+Steam, Lutris, Heroic, Faugus and Epic. Opening Game Library during a game reconnects
 to the current session snapshot. Launchers without complete notifications also receive
 periodic recovery scans; a missed scan never proves that a game failed or that
 PenguinBurner was absent.

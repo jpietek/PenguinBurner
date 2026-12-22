@@ -19,7 +19,7 @@
 
 PenguinBurner is an open-source NVIDIA GPU tuning app for Linux with
 automatic undervolting, overclocking and adaptive per-game profiles for
-**Steam, Lutris, Heroic and Faugus** in one [Game Library](#game-library).
+**Steam, Lutris, Heroic, Faugus and Epic** in one [Game Library](#game-library).
 
 ![PenguinBurner 0.9.0 shows Auto UV, Profiles, Game Library, Dinkum’s saved Perf Profile and the HUD over Dinkum’s Steam artwork](docs/assets/auto-uv-full-scan-demo.gif)
 
@@ -79,7 +79,7 @@ The GUI, CLI, and scans then use that service without further password prompts.
    for multi-GPU settings and other actions.
 5. For per-game tuning — including **Adaptive**, which switches tiers as your
    frame rate changes — use **Game Library** to configure Steam, Lutris,
-   Heroic and Faugus games.
+   Heroic, Faugus and Epic games.
 6. Leave **Capture telemetry** on for a wrapped game. After playing, open
    [**Perf Profile**](#per-game-telemetry-history) beside **Play** to review the session.
 
@@ -120,7 +120,7 @@ recognizes frame caps and idle periods so it can reduce power use.
 
 ## Game Library
 
-Bring your **Steam, Lutris, Heroic and Faugus games together in one library**, with background
+Bring your **Steam, Lutris, Heroic, Faugus and Epic games together in one library**, with background
 discovery, launcher badges, and sorting by launcher, name, recently played or
 most played. Pick **Adaptive**, a fixed tier or **Stock** for each game;
 PenguinBurner applies it at launch and restores your standing profile when the wrapped session ends.
@@ -175,7 +175,7 @@ readings summarized for the same recording.
 | Manual V/F curve editor | ✅ | ✅ |
 | Fan curve control | ✅ auto silent curve + editor | ✅ custom curves |
 | Power limit | ✅ Auto-UV + saved profiles | ✅ |
-| Steam, Lutris, Heroic & Faugus game libraries | ✅ shared library with background discovery | ❌ |
+| Steam, Lutris, Heroic, Faugus & Epic game libraries | ✅ shared library with background discovery | ❌ |
 | Per-game tuning profiles | ✅ mode and FPS target per game | ✅ process-based profile rules |
 | Runtime profile switching | ✅ by present-frame FPS pacing | ✅ by running process / gamemode |
 | MSI Afterburner import | ✅ | ❌ |

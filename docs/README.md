@@ -8,7 +8,7 @@
 - [Auto UV](features/auto-uv.md) · [Profiles](features/profile-management.md) ·
   [Export LACT](features/profile-management.md#lact-export)
 - [Game Library](features/game-library.md) · [Steam](steam.md) ·
-  [Lutris](features/lutris.md) · [Heroic](features/heroic.md) · [Faugus](features/faugus.md)
+  [Lutris](features/lutris.md) · [Heroic](features/heroic.md) · [Faugus](features/faugus.md) · [Epic Games](features/epic.md)
 - [Perf Profile and per-game telemetry history](features/game-perf-profile.md) ·
   [In-Game Overlay](features/overlay.md)
 - [Troubleshooting](features/troubleshooting.md)

@@ -48,7 +48,7 @@ def test_mixed_live_choices_are_not_arbitrarily_applied(tmp_path, monkeypatch):
     assert not result.ok and "conflicting" in result.message
 
 
-@pytest.mark.parametrize("launcher", ["steam", "lutris", "heroic", "future"])
+@pytest.mark.parametrize("launcher", ["steam", "lutris", "heroic", "epic", "future"])
 def test_host_probe_recognizes_real_wrapped_process_without_gpu_profile(monkeypatch, launcher):
     monkeypatch.setattr(live_overlay, "running_in_flatpak", lambda: False)
     key = f"{launcher}:987654321"

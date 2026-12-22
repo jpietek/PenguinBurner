@@ -7,7 +7,7 @@
 - **[Adaptive Undervolting](adaptive-uv.md)** — switch tiers while playing.
   [Tuning reference](adaptive-tuning.md)
 - **[Game Library](game-library.md)** — per-game profiles, FPS targets, telemetry and overlay.
-  [Steam setup](../steam.md) · [Lutris setup](lutris.md) · [Heroic setup](heroic.md) · [Faugus setup](faugus.md)
+  [Steam setup](../steam.md) · [Lutris setup](lutris.md) · [Heroic setup](heroic.md) · [Faugus setup](faugus.md) · [Epic Games setup](epic.md)
 - **[Profiles](profile-management.md)** — apply, verify, edit, and export curves.
   [Multi-GPU behavior](profile-multi-gpu.md) · [Export LACT](profile-management.md#lact-export)
 - **[In-Game Overlay](overlay.md)** — configure HUD/table layouts, fonts, presets, opacity,

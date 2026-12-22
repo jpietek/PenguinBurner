@@ -17,7 +17,7 @@ readings and falls back to a plain background if Steam has no cached artwork.
 In [Game Library](game-library.md), enable **Wrap this game** and **Overlay**.
 Use **In-Game Overlay** to choose fields and appearance. For manual launch options,
 see [Steam](../steam.md#manual-launch-options), [Lutris](lutris.md),
-[Heroic](heroic.md) or [Faugus](faugus.md).
+[Heroic](heroic.md), [Faugus](faugus.md) or [Epic Games](epic.md).
 
 The tab uses the same preference cards as Game Library. **Preview**,
 **Appearance**, and **Behaviour** sit beside the metric groups on wide windows;

@@ -12,7 +12,7 @@ Live settings and Proton selection refuse to connect to a different running
 Steam installation. Close the other client before using these controls.
 
 Use [Game Library](features/game-library.md) to set a GPU profile, Adaptive FPS
-target, and overlay for each Steam game alongside your Lutris, Heroic and Faugus
+target, and overlay for each Steam game alongside your Lutris, Heroic, Faugus and Epic
 libraries.
 
 ## Setup
@@ -60,7 +60,7 @@ applies the game profile through the root daemon without an admin prompt.
 When the wrapped session ends, it restores the standing profile. For a different target GPU, it first
 restores that card's saved state, or stock if none is known.
 
-Steam, Lutris, Heroic and Faugus share session tracking. If the wrapper hands off to a
+Steam, Lutris, Heroic, Faugus and Epic share session tracking. If the wrapper hands off to a
 child process, the game profile remains active until the final tracked process
 exits. Restoration and relaunch no longer wait for a fixed three-second grace.
 If you retry an unconfirmed launch, the library keeps unresolved attempts
