@@ -16,7 +16,7 @@ import shlex
 import shutil
 import sys
 
-# Proton adds these to the game's environment.
+# Proton reads this name; there is nothing to add to its environment.
 user_settings: dict[str, str] = {}
 
 _STARTED_ENV = "PENGUIN_BURNER_EPIC_HOOK"
@@ -48,13 +48,7 @@ def _command() -> list[str]:
 
 
 def _start() -> None:
-    if os.environ.get(_STARTED_ENV):
-        # GE-Proton 11 answers DXVK_NVAPI_VKREFLEX, which our wrapper sets, with
-        # VK_IMPLICIT_LAYER_PATH; Vulkan then ignores VK_ADD_IMPLICIT_LAYER_PATH
-        # and our overlay layer in it. Proton appends to a value set here.
-        layers = os.environ.get("VK_ADD_IMPLICIT_LAYER_PATH", "")
-        if layers and os.environ.get("DXVK_NVAPI_VKREFLEX", "0") != "0":
-            user_settings["VK_IMPLICIT_LAYER_PATH"] = layers
+    if os.environ.get(_STARTED_ENV):  # our own re-exec lands here again
         return
     words = _command()
     if words:

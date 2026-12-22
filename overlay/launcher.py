@@ -46,6 +46,7 @@ DISPLAY_LATENCY_ENV = "PENGUIN_BURNER_LATENCY_DISPLAY"
 INJECT_PRESENT_ID_ENV = "PENGUIN_BURNER_LATENCY_INJECT_PRESENT_ID"
 DXVK_NVAPI_ENABLE_ENV = "DXVK_NVAPI_VKREFLEX"
 VK_LAYER_PATH_ENV = "VK_ADD_IMPLICIT_LAYER_PATH"
+VK_EXPLICIT_LAYER_PATH_ENV = "VK_ADD_LAYER_PATH"
 VK_LAYER_ENABLE_ENV = "VK_LOADER_LAYERS_ENABLE"
 SESSION_HELPER_PYTHONPATH_ENV = "PENGUIN_BURNER_SESSION_HELPER_PYTHONPATH"
 TELEMETRY_SESSION_ENV = "PENGUIN_BURNER_TELEMETRY_SESSION"
@@ -463,6 +464,12 @@ def _prepend_layer_paths(env: dict[str, str]) -> None:
     layer_paths = [str(path) for path in native_layer_dirs(env)]
     if layer_paths:
         _prepend_path_entries(env, VK_LAYER_PATH_ENV, layer_paths, separator=":")
+        # GE-Proton 11 sets VK_IMPLICIT_LAYER_PATH, and Vulkan then ignores the
+        # variable above. The explicit path still finds the layer, which
+        # VK_LOADER_LAYERS_ENABLE turns on; found twice, it loads once.
+        _prepend_path_entries(
+            env, VK_EXPLICIT_LAYER_PATH_ENV, layer_paths, separator=":"
+        )
 
 
 def _prepend_enabled_layers(env: dict[str, str]) -> None:

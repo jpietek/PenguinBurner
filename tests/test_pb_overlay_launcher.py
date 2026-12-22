@@ -86,6 +86,8 @@ def test_pb_overlay_launcher_execs_with_layer_environment(monkeypatch, tmp_path)
     assert "VK_LAYER_PENGUINBURNER_latency" in env["VK_LOADER_LAYERS_ENABLE"]
     assert "VK_LAYER_DXVK_NVAPI_reflex" not in env["VK_LOADER_LAYERS_ENABLE"]
     assert str(native_layer_dir) in env["VK_ADD_IMPLICIT_LAYER_PATH"]
+    # Still searched when Proton sets VK_IMPLICIT_LAYER_PATH.
+    assert str(native_layer_dir) in env["VK_ADD_LAYER_PATH"]
     assert env[OVERLAY_STATE_ENV] == str(state_path)
     assert env[launcher.TELEMETRY_SESSION_ENV] == str(launcher.os.getpid())
 

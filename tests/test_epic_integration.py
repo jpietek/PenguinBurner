@@ -303,13 +303,6 @@ def test_the_hook_finds_a_user_install_outside_the_launchers_path(run_proton, tm
     assert lines[0].startswith(f"wrapper {pid} ")
 
 
-def test_the_overlay_layer_survives_ge_protons_layer_path(run_proton, tmp_path):
-    commands_path(tmp_path).write_text(json.dumps({"commands": {
-        GAME: "VK_ADD_IMPLICIT_LAYER_PATH=/pb DXVK_NVAPI_VKREFLEX=1"
-    }}))
-    assert run_proton()[1][0] == "settings {'VK_IMPLICIT_LAYER_PATH': '/pb'}"
-
-
 def test_a_damaged_command_file_does_not_stop_the_game(run_proton, tmp_path):
     commands_path(tmp_path).write_text("{")
     pid, lines = run_proton()
