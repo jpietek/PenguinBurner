@@ -3171,7 +3171,7 @@ fn deep_sleep_fine_grained_falls_back_to_fd_scan_when_nvml_query_fails() {
 
 #[test]
 fn launcher_session_events_do_not_require_a_gpu_profile() {
-    for launcher in ["heroic", "faugus"] {
+    for launcher in ["heroic", "faugus", "epic"] {
         check_launcher_session_events(launcher);
     }
 }
@@ -3450,6 +3450,39 @@ fn faugus_external_session_verifies_identity_and_reports_exit() {
         std::thread::sleep(Duration::from_millis(10));
     }
     panic!("Faugus exit was not reported");
+}
+
+#[test]
+fn epic_external_session_is_identified_by_its_proton_prefix() {
+    let daemon = Daemon::start(&[]);
+    let mut game = Command::new("/usr/bin/python3")
+        .args([
+            "-c",
+            "import sys; print('ready', flush=True); sys.stdin.readline()",
+        ])
+        .env(
+            "STEAM_COMPAT_DATA_PATH",
+            "/home/me/.local/share/com.epicgames.eglv2/compat/compatdata/brotato",
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(game.stdout.take().unwrap());
+    assert_eq!(read_line(&mut output).unwrap().trim(), "ready");
+    let observe = |app_id: &str| {
+        daemon.request(
+            &serde_json::json!({
+                "method": "observe_launcher_session", "pid": game.id(), "app_id": app_id,
+            })
+            .to_string(),
+        )
+    };
+    assert_eq!(observe("epic:other")["ok"], false);
+    assert_eq!(observe("epic:")["ok"], false);
+    assert_eq!(observe("epic:brotato")["ok"], true);
+    drop(game.stdin.take());
+    assert!(game.wait().unwrap().success());
 }
 
 #[test]

@@ -146,6 +146,8 @@ def game_setting(
         from integrations.heroic.settings import HEROIC_GAME_SETTINGS_STORE as store
     elif launcher_id == "faugus":
         from integrations.faugus.settings import FAUGUS_GAME_SETTINGS_STORE as store
+    elif launcher_id == "epic":
+        from integrations.epic.settings import EPIC_GAME_SETTINGS_STORE as store
     else:
         return None
     return store.get(game_id, path=settings_path)

@@ -1,7 +1,7 @@
 # Heroic in Game Library
 
 [Game Library](game-library.md) lists installed Heroic games — Epic, GOG,
-Amazon and sideloaded — beside Steam, Lutris and Faugus. Enable **Wrap this game**,
+Amazon and sideloaded — beside Steam, Lutris, Faugus and the [Epic Games Launcher](epic.md). Enable **Wrap this game**,
 select a mode, and use **Play** or launch from Heroic. Game Library's **Play**
 refreshes saved launch settings automatically,
 restarting an idle Heroic when necessary to clear its cached configuration.

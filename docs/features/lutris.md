@@ -12,7 +12,7 @@ configuration under that app's `config/lutris` directory when present, otherwise
 its data directory. Its compatibility picker queries Lutris inside that sandbox.
 
 [Game Library](game-library.md) lists installed Lutris games beside Steam,
-Heroic and Faugus.
+Heroic, Faugus and Epic.
 Enable **Wrap this game**, select a mode, and use **Play** or launch from Lutris.
 Wrapping and compatibility-tool changes take effect on the next launch.
 Profile modes, Adaptive targets and overlay visibility also apply live to an

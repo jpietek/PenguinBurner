@@ -3,7 +3,7 @@
 The tab asks once, on first entry, and gets back only the launchers that are
 installed. Each source answers for itself, because "is it here" means something
 different per launcher -- a Steam directory, a Lutris database, a Heroic config,
-a Faugus library -- and none of those answers belongs in the GUI.
+a Faugus library, an Epic install log -- and none of those answers belongs in the GUI.
 """
 
 from __future__ import annotations
@@ -20,8 +20,10 @@ def build_sources(
     lutris_settings_path: str | Path | None = None,
     heroic_settings_path: str | Path | None = None,
     faugus_settings_path: str | Path | None = None,
+    epic_settings_path: str | Path | None = None,
 ) -> tuple[LauncherSource, ...]:
     """Every known launcher, whether or not it is installed."""
+    from integrations.epic.library_source import EpicLibrarySource
     from integrations.faugus.library_source import FaugusLibrarySource
     from integrations.heroic.library_source import HeroicLibrarySource
     from integrations.lutris.library_source import LutrisLibrarySource
@@ -32,6 +34,7 @@ def build_sources(
         LutrisLibrarySource(home=home, settings_path=lutris_settings_path),
         HeroicLibrarySource(home=home, settings_path=heroic_settings_path),
         FaugusLibrarySource(home=home, settings_path=faugus_settings_path),
+        EpicLibrarySource(home=home, settings_path=epic_settings_path),
     )
 
 

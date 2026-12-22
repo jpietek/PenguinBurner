@@ -51,7 +51,7 @@ Description: automatic NVIDIA GPU undervolting, overclocking and per-game tuning
   * Adaptive undervolting that switches between the saved tiers while you
     play to hold your frame-rate target, and eases off on frame caps and
     idle desktops.
-  * A Game Library that brings Steam, Lutris, Heroic and Faugus games into one list,
+  * A Game Library that brings Steam, Lutris, Heroic, Faugus and Epic games into one list,
     each with its own GPU profile, adaptive FPS target and overlay setting,
     applied at launch and restored on exit.
   * An in-game Vulkan overlay showing base FPS, frame-generation FPS, frame

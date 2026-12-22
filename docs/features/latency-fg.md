@@ -32,7 +32,8 @@ PENGUIN_BURNER --pb-overlay=1
 
 In Heroic, the equivalent field is **Settings → Advanced → Wrapper commands**.
 In Faugus, use **Launch arguments**, or enable wrapping in
-[Game Library](faugus.md).
+[Game Library](faugus.md). The Epic Games Launcher has no such field; enable
+wrapping in [Game Library](epic.md).
 
 The `PENGUIN_BURNER` command must be installed and available on the launcher's
 `PATH`. This path also works for other launchers that expose the active prefix

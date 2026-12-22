@@ -1,7 +1,7 @@
 """Putting the PenguinBurner wrapper into a launch command, and taking it out.
 
-Lutris's ``prefix_command``, Heroic's wrapper rows and Faugus's
-``launch_arguments`` all have the same shape: a command prefix the launcher
+Lutris's ``prefix_command``, Heroic's wrapper rows, Faugus's
+``launch_arguments`` and our own Epic commands all have the same shape: a command prefix the launcher
 puts in front of the game. Our tokens go at the END of it, innermost, the spot
 Steam's ``%command%`` marks: env assignments, gamemoderun and gamescope's
 ``--`` all stay outside us, so our layer env reaches only the game and never a

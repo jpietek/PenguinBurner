@@ -44,7 +44,7 @@ def live_adaptive(monkeypatch):
     return status, calls
 
 
-@pytest.mark.parametrize("launcher", ["heroic", "lutris", "faugus"])
+@pytest.mark.parametrize("launcher", ["heroic", "lutris", "faugus", "epic"])
 @pytest.mark.parametrize("target", [90.0, None])
 def test_live_target_reuses_owner_and_resolves_saved_target(live_adaptive, launcher, target):
     status, calls = live_adaptive
@@ -286,7 +286,7 @@ def test_the_daemon_id_is_the_namespaced_game_key(tmp_path, monkeypatch) -> None
     assert seen == {"app_id": "lutris:27", "watch_pid": 99}
 
 
-@pytest.mark.parametrize("launcher", ["heroic", "lutris", "faugus"])
+@pytest.mark.parametrize("launcher", ["heroic", "lutris", "faugus", "epic"])
 @pytest.mark.parametrize("mode", ["performance", "adaptive", "stock"])
 def test_live_mode_switches_and_verifies_the_same_game(live_adaptive, monkeypatch, launcher, mode):
     from runtime import daemon_client

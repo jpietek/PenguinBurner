@@ -147,7 +147,7 @@ fn text<'a>(value: &'a Value, name: &str) -> Result<&'a str, String> {
 
 fn valid_app_id(app_id: &str) -> bool {
     app_id.split_once(':').is_some_and(|(launcher, id)| {
-        matches!(launcher, "steam" | "lutris" | "heroic" | "faugus") && !id.is_empty()
+        matches!(launcher, "steam" | "lutris" | "heroic" | "faugus" | "epic") && !id.is_empty()
     })
 }
 
@@ -345,6 +345,11 @@ pub fn observe(uid: u32, value: &Value) -> Result<MethodResult, String> {
                                 .unwrap_or_default(),
                         )))
         }
+        // Epic names each game's Proton prefix after the game.
+        "epic" => env.get("STEAM_COMPAT_DATA_PATH").is_some_and(|prefix| {
+            !game.is_empty()
+                && prefix.ends_with(&format!("/com.epicgames.eglv2/compat/compatdata/{game}"))
+        }),
         "steam" => args.iter().any(|arg| *arg == format!("AppId={game}")),
         "lutris" => {
             let title = text(value, "title")?;
